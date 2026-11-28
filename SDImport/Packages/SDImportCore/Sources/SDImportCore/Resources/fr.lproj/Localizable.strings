@@ -653,6 +653,7 @@
 "Rescan Source" = "Réanalyser la source";
 "Restore the original destination folder or start a new scan." = "Rétablissez le dossier de destination d’origine ou lancez une nouvelle analyse.";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "Une nouvelle analyse met fin à cette session d’analyse des deux volumes. Vous devrez analyser à nouveau les volumes restants.";
+"%@ disconnected. Reconnect it and scan again." = "%@ a été déconnecté. Reconnectez-le et relancez l’analyse.";
 "Import stopped because %@ disconnected." = "L’importation s’est arrêtée à la suite de la déconnexion de %@.";
 "Discard pending scan results?" = "Abandonner les résultats de l’analyse en attente ?";
 "Keep Scan Results" = "Conserver les résultats";

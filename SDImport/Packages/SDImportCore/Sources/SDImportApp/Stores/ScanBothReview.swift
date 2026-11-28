@@ -44,7 +44,9 @@ struct ScanBothReview {
     var blockingMessage: String?
 
     func queuedEntries(in session: ScanBothSession) -> [ScanBothSession.Entry] {
-        session.entries.filter { $0.awaitsImport && (volumes[$0.id]?.totals.copyFiles ?? 0) > 0 }
+        session.entries.filter {
+            $0.awaitsImport && !session.isDisconnected($0) && (volumes[$0.id]?.totals.copyFiles ?? 0) > 0
+        }
     }
 
     func totals(in session: ScanBothSession) -> ImportPreviewTotals {

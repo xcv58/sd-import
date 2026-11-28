@@ -16,7 +16,7 @@ struct ScanBothReviewView: View {
 
     private var fileEntries: [ScanBothSession.Entry] {
         session.entries.filter {
-            !session.removedMountPaths.contains($0.volume.mountPath) && review.volumes[$0.id]?.rows.isEmpty == false
+            !session.isDisconnected($0) && review.volumes[$0.id]?.rows.isEmpty == false
         }
     }
 
@@ -104,8 +104,7 @@ struct ScanBothReviewView: View {
             ScanBothVolumeReview(
                 entry: entry, title: session.volumeTitle(for: entry), plan: review.volumes[entry.id],
                 canInclude: session.canInclude(entry),
-                isDisconnected: model.ejectedSourceJobID == nil
-                    && session.removedMountPaths.contains(entry.volume.mountPath)
+                isDisconnected: model.ejectedSourceJobID == nil && session.isDisconnected(entry)
             )
             .frame(minWidth: minimumWidth, maxWidth: .infinity, alignment: .leading)
         }
@@ -303,7 +302,7 @@ struct ScanBothReviewView: View {
     }
 
     private var footer: some View {
-        let feedback = model.folderAccessFeedback?.text ?? review.blockingMessage
+        let feedback = session.disconnectMessage ?? model.folderAccessFeedback?.text ?? review.blockingMessage
         return VStack(alignment: .leading, spacing: 8) {
             if let feedback, !feedback.isEmpty {
                 AppStatusLabel(title: feedback, systemImage: "exclamationmark.triangle.fill", role: .error)
@@ -404,7 +403,7 @@ private struct ScanBothVolumeReview: View {
                             ScanBothPath(path: summary.mountPath)
                         }
                         ScanPortableReceiptWarning(summary: summary)
-                    } else if case .skipped(let issue) = entry.state {
+                    } else if !isDisconnected, case .skipped(let issue) = entry.state {
                         warning(issue.message)
                     }
                     if isDisconnected { warning(L10n.tr("Card is not mounted")) }
@@ -443,7 +442,7 @@ private struct ScanBothVolumeReview: View {
                 .disabled(isBusy)
                 .accessibilityValue(title)
             }
-            if entry.canSkip {
+            if entry.canSkip, !isDisconnected {
                 Button(L10n.tr("Skip")) { model.skipScanBothImport(entry.id) }
                     .buttonStyle(.bordered)
                     .disabled(isBusy)

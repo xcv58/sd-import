@@ -152,6 +152,19 @@ struct ScanBothSession {
             : entry.volume.name
     }
 
+    func isDisconnected(_ entry: Entry) -> Bool {
+        if case .skipped(.removed) = entry.state { return true }
+        return removedMountPaths.contains(entry.volume.mountPath)
+    }
+
+    var disconnectedPendingEntry: Entry? {
+        entries.first { $0.disposition == .pending && isDisconnected($0) }
+    }
+
+    var disconnectMessage: String? {
+        disconnectedPendingEntry.map { L10n.tr("\(volumeTitle(for: $0)) disconnected. Reconnect it and scan again.") }
+    }
+
     var hasPendingResults: Bool {
         entries.contains(where: \.awaitsImport)
     }
@@ -161,7 +174,8 @@ struct ScanBothSession {
     }
 
     var canStartImports: Bool {
-        nextConfirmedEntry != nil && entries.allSatisfy { $0.isResolved || $0.confirmation != nil }
+        disconnectedPendingEntry == nil && nextConfirmedEntry != nil
+            && entries.allSatisfy { $0.isResolved || $0.confirmation != nil }
     }
 
     mutating func setConfirmation(_ confirmation: Confirmation?, for jobID: String) {
@@ -3572,7 +3586,7 @@ final class AppModel: ObservableObject {
 
     private func sharedScanBothBlockingMessage(session: ScanBothSession, review: ScanBothReview) -> String? {
         guard session.destinationRoot != nil else { return nil }
-        let pending = session.entries.filter(\.awaitsImport)
+        let pending = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
         guard !pending.isEmpty else { return nil }
         let volumes = pending.compactMap { review.volumes[$0.id] }
         if volumes.contains(where: \.hasConflict) {
@@ -3600,6 +3614,7 @@ final class AppModel: ObservableObject {
     var canStartSharedScanBothImports: Bool {
         guard !isWorking, !isEjectingSource,
               let session = scanBothSession, let review = session.sharedReview,
+              session.disconnectedPendingEntry == nil,
               session.destinationRoot != nil, session.entries.allSatisfy({ entry in
                   entry.isResolved || entry.awaitsImport && entry.jobID.map { !needsRescan($0) } == true
               }) else { return false }
@@ -3642,8 +3657,9 @@ final class AppModel: ObservableObject {
 
     private func loadAndValidateSharedScanBothReview(_ previous: ScanBothReview, session: ScanBothSession) -> Bool {
         guard loadSharedScanBothReview(), let refreshed = scanBothSession?.sharedReview else { return false }
-        if let message = refreshed.blockingMessage {
-            showFolderAccessError { message }
+        if refreshed.blockingMessage != nil {
+            // The footer already shows this live plan error. Keeping a second copy would outlive changes to the plan.
+            folderAccessFeedback = nil
             return false
         }
         for entry in session.entries where entry.awaitsImport {
@@ -3865,7 +3881,8 @@ final class AppModel: ObservableObject {
 
     func skipScanBothImport(_ entryID: UUID) {
         guard !isWorking, !isEjectingSource,
-              let entry = scanBothSession?.entries.first(where: { $0.id == entryID }), entry.canSkip else { return }
+              let session = scanBothSession, let entry = session.entries.first(where: { $0.id == entryID }),
+              entry.canSkip, !session.isDisconnected(entry) else { return }
         if scanBothSession?.reviewingEntry?.id == entryID {
             returnToScanBothResults()
         }

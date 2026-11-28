@@ -653,6 +653,7 @@
 "Rescan Source" = "Scansiona di nuovo la sorgente";
 "Restore the original destination folder or start a new scan." = "Ripristina la cartella di destinazione originale o avvia una nuova scansione.";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "Una nuova scansione chiude questa sessione di scansione di entrambi i volumi. Dovrai scansionare di nuovo i volumi rimanenti.";
+"%@ disconnected. Reconnect it and scan again." = "%@ è stato scollegato. Ricollegalo ed esegui di nuovo la scansione.";
 "Import stopped because %@ disconnected." = "L’importazione si è interrotta perché %@ è stato scollegato.";
 "Discard pending scan results?" = "Eliminare i risultati della scansione in sospeso?";
 "Keep Scan Results" = "Conserva i risultati";

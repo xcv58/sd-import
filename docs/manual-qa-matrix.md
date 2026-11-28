@@ -101,7 +101,9 @@ Record the build number and per-volume counts.
 4. Repeat and decline access to one volume when asked. Confirm the skipped
    volume shows its reason and the sibling's scan result remains available.
    If the device can unmount one volume separately, repeat by safely
-   unmounting that volume before its scan starts.
+   unmounting it during review. Confirm the footer names the disconnected
+   volume, removes it from the ready totals, and blocks **Start Imports**.
+   Reconnect and scan again before copying.
 5. Reconnect and choose one volume directly. Confirm the app opens that volume's
    import review.
 6. Grant access to a temporary **Shared Destination**. In Settings, choose a

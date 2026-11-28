@@ -653,6 +653,7 @@
 "Rescan Source" = "重新掃描來源";
 "Restore the original destination folder or start a new scan." = "請還原原目的地資料夾或開始新的掃描。";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "開始新的掃描會結束這次雙卷掃描。剩餘的儲存卷需要重新掃描。";
+"%@ disconnected. Reconnect it and scan again." = "%@ 已中斷連線。請重新連接並再次掃描。";
 "Import stopped because %@ disconnected." = "%@ 已中斷連線，匯入已停止。";
 "Discard pending scan results?" = "要捨棄尚未匯入的掃描結果嗎？";
 "Keep Scan Results" = "保留掃描結果";

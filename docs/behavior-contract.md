@@ -227,6 +227,7 @@ Rules:
 - History offers Rescan Source for unfinished imports from cards and folders. Rescan checks any outstanding copy journal for the old job, then creates a new job and review. The user confirms the fresh plan before copying.
 - Starting a new scan or changing the source asks before closing a Scan Both session with pending results. The previous results remain available if the user cancels, the new source cannot be opened, or every new volume fails to scan.
 - If a planned source volume disconnects during a copy, the app stops the operation and names the volume. Files already copied remain in History.
+- If an included volume disconnects during Scan Both review, the app names the volume and blocks Start Imports until a fresh scan.
 - For a manually selected card or folder, disconnect protection uses the mounted volume backing the selected path. Automatic prompt name filters apply only to discovery.
 - Source selection rejects paths through user-created symbolic links. macOS system path aliases remain usable.
 

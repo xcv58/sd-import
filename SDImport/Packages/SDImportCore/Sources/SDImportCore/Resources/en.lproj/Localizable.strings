@@ -653,6 +653,7 @@
 "Rescan Source" = "Rescan Source";
 "Restore the original destination folder or start a new scan." = "Restore the original destination folder or start a new scan.";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan.";
+"%@ disconnected. Reconnect it and scan again." = "%@ disconnected. Reconnect it and scan again.";
 "Import stopped because %@ disconnected." = "Import stopped because %@ disconnected.";
 "Discard pending scan results?" = "Discard pending scan results?";
 "Keep Scan Results" = "Keep Scan Results";

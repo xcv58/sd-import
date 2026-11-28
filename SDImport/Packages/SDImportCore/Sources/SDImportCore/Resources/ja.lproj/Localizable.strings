@@ -653,6 +653,7 @@
 "Rescan Source" = "ソースを再スキャン";
 "Restore the original destination folder or start a new scan." = "元の保存先フォルダを復元するか、新しいスキャンを開始してください。";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "新しいスキャンを開始すると、両方をスキャンする現在のセッションが終了します。残りのボリュームは再スキャンが必要です。";
+"%@ disconnected. Reconnect it and scan again." = "%@ の接続が解除されました。再接続して、もう一度スキャンしてください。";
 "Import stopped because %@ disconnected." = "%@ が接続解除されたため、読み込みを停止しました。";
 "Discard pending scan results?" = "保留中のスキャン結果を破棄しますか？";
 "Keep Scan Results" = "スキャン結果を保持";

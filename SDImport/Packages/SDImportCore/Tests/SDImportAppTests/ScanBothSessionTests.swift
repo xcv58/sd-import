@@ -972,7 +972,7 @@ struct ScanBothSessionTests {
     func blocksWhenCombinedSpaceDoesNotFit() async throws {
         try await withScannedInlinePlans(destinationCapacity: { path in
             VolumeCapacity(volumeID: "fixture", displayPath: path, availableBytes: 9, totalBytes: 100)
-        }) { model, _, roots in
+        }) { model, session, roots in
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
             #expect(model.scanBothSession?.sharedReview?.blockingMessage?.contains("Not enough space") == true)
             model.startSharedScanBothImports()
@@ -980,6 +980,10 @@ struct ScanBothSessionTests {
             #expect(model.scanBothSession?.hasStartedImports == false)
             let files = try FileManager.default.contentsOfDirectory(atPath: roots.photosURL.path)
             #expect(files.isEmpty)
+            model.skipScanBothImport(session.entries[1].id)
+            #expect(model.scanBothSession?.sharedReview?.blockingMessage == nil)
+            #expect(model.folderAccessFeedback == nil)
+            #expect(model.canStartSharedScanBothImports)
         }
     }
 
@@ -997,6 +1001,7 @@ struct ScanBothSessionTests {
             #expect(try FileManager.default.contentsOfDirectory(atPath: roots.photosURL.path).isEmpty)
             model.skipScanBothImport(session.entries[1].id)
             #expect(model.scanBothSession?.sharedReview?.blockingMessage == nil)
+            #expect(model.folderAccessFeedback == nil)
             model.startSharedScanBothImports()
             try await waitForImport(model)
             #expect(model.scanBothSession?.entries.compactMap(\.result).map(\.importedFiles) == [1])
@@ -1037,6 +1042,36 @@ struct ScanBothSessionTests {
             #expect(model.needsRescan(jobID))
             let files = try FileManager.default.contentsOfDirectory(atPath: roots.photosURL.path)
             #expect(files.isEmpty)
+        }
+    }
+
+    @Test("unmounting an included volume warns and blocks the shared plan even if Skip is invoked")
+    func blocksSharedPlanAfterUnmount() async throws {
+        try await withScannedInlinePlans { model, session, roots in
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            try #require(model.canStartSharedScanBothImports)
+
+            let card = session.entries[1]
+            model.invalidateScansAtUnmount(card.volume.mountURL)
+
+            let disconnected = try #require(model.scanBothSession)
+            let review = try #require(disconnected.sharedReview)
+            #expect(disconnected.disconnectMessage?.contains(card.volume.name) == true)
+            #expect(review.queuedEntries(in: disconnected).map(\.id) == [session.entries[0].id])
+            #expect(review.totals(in: disconnected).copyFiles == 1)
+            #expect(!model.canStartSharedScanBothImports)
+
+            model.skipScanBothImport(card.id)
+            #expect(model.scanBothSession?.entries[1].disposition == .pending)
+            #expect(!model.canStartSharedScanBothImports)
+            model.startSharedScanBothImports()
+            #expect(!model.isWorking)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: roots.photosURL.path).isEmpty)
+
+            model.beginScanBoth(session)
+            try await waitForImport(model)
+            #expect(model.scanBothSession?.disconnectMessage == nil)
+            #expect(model.canStartSharedScanBothImports)
         }
     }
 
@@ -1641,10 +1676,11 @@ struct ScanBothSessionTests {
             let firstJobID = try #require(after.entries[0].jobID)
             #expect(!model.needsRescan(firstJobID))
             #expect(after.entries[0].confirmation != nil)
-            #expect(model.canStartScanBothImports)
+            #expect(model.scanBothSession?.entries[1].disposition == .pending)
+            #expect(!model.canStartScanBothImports)
             model.startScanBothImports()
-            try await waitForImport(model)
-            #expect(model.scanBothSession?.entries[0].result?.importedFiles == 1)
+            #expect(!model.isWorking)
+            #expect(try fm.contentsOfDirectory(atPath: destination.path).isEmpty)
         case .unmountDuringCopy:
             let folder = try #require(sharedDestination)
             #expect(model.importUIPhase == .failed)
