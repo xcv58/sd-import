@@ -974,7 +974,7 @@ struct ScanBothSessionTests {
             VolumeCapacity(volumeID: "fixture", displayPath: path, availableBytes: 9, totalBytes: 100)
         }) { model, session, roots in
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
-            #expect(model.scanBothSession?.sharedReview?.blockingMessage?.contains("Not enough space") == true)
+            #expect(model.scanBothSession?.sharedReview?.blockingMessage?.text.contains("Not enough space") == true)
             model.startSharedScanBothImports()
             #expect(!model.isWorking)
             #expect(model.scanBothSession?.hasStartedImports == false)
@@ -1088,7 +1088,7 @@ struct ScanBothSessionTests {
         }) { model, session, roots in
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
             model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
-            #expect(model.scanBothSession?.sharedReview?.blockingMessage?.contains("IMG_001.jpg") == true)
+            #expect(model.scanBothSession?.sharedReview?.blockingMessage?.text.contains("IMG_001.jpg") == true)
             model.startSharedScanBothImports()
             #expect(model.scanBothSession?.hasStartedImports == false)
             #expect(try FileManager.default.contentsOfDirectory(atPath: roots.photosURL.path).isEmpty)
@@ -1098,6 +1098,35 @@ struct ScanBothSessionTests {
             model.startSharedScanBothImports()
             try await waitForImport(model)
             #expect(model.scanBothSession?.entries.compactMap(\.result).map(\.importedFiles) == [1])
+        }
+    }
+
+    @Test("a Scan Both collision warning follows interface language changes without replanning")
+    func relocalizesSharedPlanWarning() async throws {
+        let filename = "IMG_001.jpg"
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            try Data("internal".utf8).write(to: internalFolder.appendingPathComponent(filename))
+            try Data("card".utf8).write(to: cardFolder.appendingPathComponent(filename))
+        }) { model, session, _ in
+            let preferences = UserDefaults.standard
+            let previousLanguage = preferences.object(forKey: L10n.languagePreferenceKey)
+            defer { preferences.set(previousLanguage, forKey: L10n.languagePreferenceKey) }
+            preferences.set(AppLanguage.english.rawValue, forKey: L10n.languagePreferenceKey)
+
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let volumeID = session.entries[0].id
+            let english = try #require(model.scanBothSession?.sharedReview?.blockingMessage?.text)
+            let rows = try #require(model.scanBothSession?.sharedReview?.volumes[volumeID]?.rows)
+
+            preferences.set(AppLanguage.french.rawValue, forKey: L10n.languagePreferenceKey)
+            model.interfaceLanguageDidChange(from: .english, to: .french)
+
+            let french = try #require(model.scanBothSession?.sharedReview?.blockingMessage?.text)
+            #expect(french != english)
+            #expect(french == L10n.tr("Both volumes target \(filename) in the same folder. Skip one volume to continue."))
+            #expect(french.contains(filename))
+            #expect(model.scanBothSession?.sharedReview?.volumes[volumeID]?.rows == rows)
         }
     }
 
@@ -1207,7 +1236,7 @@ struct ScanBothSessionTests {
         destinationCapacity: @escaping DestinationSpaceChecker.CapacityProvider = DestinationSpaceChecker.fileSystemCapacity,
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil,
         populateSources: ((URL, URL) throws -> Void)? = nil,
-        _ test: (AppModel, ScanBothSession, DestinationRoots) async throws -> Void
+        _ test: @MainActor (AppModel, ScanBothSession, DestinationRoots) async throws -> Void
     ) async throws {
         let manager = FileManager.default
         let identifier = UUID().uuidString

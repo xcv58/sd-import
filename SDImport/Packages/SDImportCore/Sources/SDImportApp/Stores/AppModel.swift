@@ -866,6 +866,8 @@ final class AppModel: ObservableObject {
         if let feedback = folderAccessFeedback {
             folderAccessFeedback = feedback.relocalized(from: previous, to: selected)
         }
+        scanBothSession?.sharedReview?.relocalizeBlockingMessage(from: previous, to: selected)
+        previousScanBothSession?.sharedReview?.relocalizeBlockingMessage(from: previous, to: selected)
         if let failure = importFailure {
             importFailure = ImportFailureState(
                 operation: failure.operation,
@@ -3619,31 +3621,31 @@ final class AppModel: ObservableObject {
         return ScanBothReview.VolumePlan(rows: rows, totals: totals, destinations: destinations, confirmation: confirmation)
     }
 
-    private func sharedScanBothBlockingMessage(session: ScanBothSession, review: ScanBothReview) -> String? {
+    private func sharedScanBothBlockingMessage(session: ScanBothSession, review: ScanBothReview) -> RelocalizableMessage? {
         guard session.destinationRoot != nil else { return nil }
         let pending = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
         guard !pending.isEmpty else { return nil }
         let volumes = pending.compactMap { review.volumes[$0.id] }
-        if volumes.contains(where: \.hasConflict) {
-            return L10n.tr("Resolve filename conflicts before starting imports.")
-        }
-        if volumes.count != pending.count || volumes.contains(where: { $0.confirmation == nil }) {
-            return L10n.tr("The destination folder is unavailable.")
-        }
         let approvals = volumes.compactMap(\.confirmation)
-        if approvals.count == 2,
-           let filename = approvals[0].destinations.firstFilenameCollision(
-               in: approvals[0].plans, with: approvals[1].destinations, siblingPlans: approvals[1].plans
-           ) {
-            return L10n.tr("Both volumes target \(filename) in the same folder. Skip one volume to continue.")
-        }
-        if let failure = buildPreviewSpaceRequirements(
+        let render: () -> String
+        if volumes.contains(where: \.hasConflict) {
+            render = { L10n.tr("Resolve filename conflicts before starting imports.") }
+        } else if approvals.count != pending.count {
+            render = { L10n.tr("The destination folder is unavailable.") }
+        } else if approvals.count == 2,
+                  let filename = approvals[0].destinations.firstFilenameCollision(
+                      in: approvals[0].plans, with: approvals[1].destinations, siblingPlans: approvals[1].plans
+                  ) {
+            render = { L10n.tr("Both volumes target \(filename) in the same folder. Skip one volume to continue.") }
+        } else if let failure = buildPreviewSpaceRequirements(
             rows: volumes.flatMap(\.rows), usingPlanHistory: true
         ).first(where: { !$0.isSatisfied }) {
-            return failure.isKnown ? L10n.tr("Not enough space in \(failure.displayPath)")
-                : L10n.tr("Could not check available space in \(failure.displayPath)")
+            render = failure.isKnown ? { L10n.tr("Not enough space in \(failure.displayPath)") }
+                : { L10n.tr("Could not check available space in \(failure.displayPath)") }
+        } else {
+            return nil
         }
-        return nil
+        return RelocalizableMessage(render(), render: render)
     }
 
     var canStartSharedScanBothImports: Bool {

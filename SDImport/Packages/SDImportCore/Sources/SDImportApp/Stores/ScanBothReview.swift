@@ -56,7 +56,11 @@ struct ScanBothReview {
     var volumes: [UUID: VolumePlan] = [:]
     var sessions: [ImportPlanSession] = []
     var hiddenSessions: [String: ImportPlanSession] = [:]
-    var blockingMessage: String?
+    var blockingMessage: RelocalizableMessage?
+
+    mutating func relocalizeBlockingMessage(from previous: AppLanguage, to selected: AppLanguage) {
+        blockingMessage = blockingMessage?.relocalized(from: previous, to: selected)
+    }
 
     var destinationLayout: ImportDestinationLayout {
         mediaSelection == .videosOnly ? .footageBackup : .singleLibrary
