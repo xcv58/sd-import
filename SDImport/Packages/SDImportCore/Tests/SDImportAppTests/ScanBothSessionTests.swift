@@ -1072,6 +1072,11 @@ struct ScanBothSessionTests {
             try await waitForImport(model)
             #expect(model.scanBothSession?.disconnectMessage == nil)
             #expect(model.canStartSharedScanBothImports)
+
+            model.skipScanBothImport(card.id)
+            model.invalidateScansAtUnmount(card.volume.mountURL)
+            #expect(model.scanBothSession?.disconnectMessage == nil)
+            #expect(model.canStartSharedScanBothImports)
         }
     }
 

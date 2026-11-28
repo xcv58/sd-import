@@ -158,7 +158,7 @@ struct ScanBothSession {
     }
 
     var disconnectedPendingEntry: Entry? {
-        entries.first { $0.disposition == .pending && isDisconnected($0) }
+        entries.first { !$0.isResolved && isDisconnected($0) }
     }
 
     var disconnectMessage: String? {
