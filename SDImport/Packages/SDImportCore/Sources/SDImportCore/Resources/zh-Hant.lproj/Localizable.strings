@@ -653,6 +653,7 @@
 "Rescan Source" = "重新掃描來源";
 "Restore the original destination folder or start a new scan." = "請還原原目的地資料夾或開始新的掃描。";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "開始新的掃描會結束這次雙卷掃描。剩餘的儲存卷需要重新掃描。";
+"%@ disconnected. Reconnect it and scan again." = "%@ 已中斷連線。請重新連接並再次掃描。";
 "Import stopped because %@ disconnected." = "%@ 已中斷連線，匯入已停止。";
 "Discard pending scan results?" = "要捨棄尚未匯入的掃描結果嗎？";
 "Keep Scan Results" = "保留掃描結果";
@@ -663,3 +664,8 @@
 "The plan includes both Insta360 lens files in the selected destination." = "此計畫會在所選的目的地保留兩個 Insta360 鏡頭檔案。";
 "The source is missing an Insta360 lens file. Scan the folder containing both files." = "來源缺少一個 Insta360 鏡頭檔案。請掃描包含兩個檔案的資料夾。";
 "An existing Insta360 lens file could not be verified. Choose a different folder for both files." = "無法驗證現有的 Insta360 鏡頭檔案。請選擇其他資料夾來儲存兩個檔案。";
+"Resolve filename conflicts before starting imports." = "請先解決檔案名稱衝突，再開始匯入。";
+"Both volumes target %@ in the same folder. Skip one volume to continue." = "兩個卷宗都要將 %@ 複製到同一個資料夾。請略過其中一個卷宗以繼續。";
+"The path %@ is needed as both a file and a folder. Skip one volume to continue." = "路徑 %@ 同時用於檔案和資料夾。請略過一個卷宗以繼續。";
+"Import order" = "匯入順序";
+"Include" = "包含";

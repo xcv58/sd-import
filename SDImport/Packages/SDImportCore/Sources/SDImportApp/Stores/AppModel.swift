@@ -24,6 +24,7 @@ struct ScanBothSession {
         let destinations: ReviewedImportDestinations
         let copyFileCount: Int
         let destinationPaths: [String]
+        var sharedBuilder: ImportPlanBuilder?
     }
 
     struct Entry: Identifiable {
@@ -98,6 +99,7 @@ struct ScanBothSession {
 
     let deviceName: String
     var entries: [Entry]
+    var sharedReview: ScanBothReview?
     var removedMountPaths: Set<String> = []
     var reviewingJobID: String?
     private(set) var destinationRoot: ReviewedImportDestinations.Root?
@@ -150,6 +152,19 @@ struct ScanBothSession {
             : entry.volume.name
     }
 
+    func isDisconnected(_ entry: Entry) -> Bool {
+        if case .skipped(.removed) = entry.state { return true }
+        return removedMountPaths.contains(entry.volume.mountPath)
+    }
+
+    var disconnectedPendingEntry: Entry? {
+        entries.first { !$0.isResolved && isDisconnected($0) }
+    }
+
+    var disconnectMessage: String? {
+        disconnectedPendingEntry.map { L10n.tr("\(volumeTitle(for: $0)) disconnected. Reconnect it and scan again.") }
+    }
+
     var hasPendingResults: Bool {
         entries.contains(where: \.awaitsImport)
     }
@@ -159,7 +174,8 @@ struct ScanBothSession {
     }
 
     var canStartImports: Bool {
-        nextConfirmedEntry != nil && entries.allSatisfy { $0.isResolved || $0.confirmation != nil }
+        disconnectedPendingEntry == nil && nextConfirmedEntry != nil
+            && entries.allSatisfy { $0.isResolved || $0.confirmation != nil }
     }
 
     mutating func setConfirmation(_ confirmation: Confirmation?, for jobID: String) {
@@ -256,6 +272,17 @@ struct ScanBothSession {
         entries[index].draft = nil
         entries[index].reviewNeedsAttention = false
         entries[index].confirmation = nil
+    }
+
+    func canInclude(_ entry: Entry) -> Bool {
+        guard !hasStartedImports, case .skipped = entry.disposition,
+              entry.summary != nil, !removedMountPaths.contains(entry.volume.mountPath) else { return false }
+        return true
+    }
+
+    mutating func includeEntry(_ id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id && canInclude($0) }) else { return }
+        entries[index].disposition = .pending
     }
 
     mutating func recordImportDestinations(_ paths: Set<String>?, for jobID: String) {
@@ -839,6 +866,8 @@ final class AppModel: ObservableObject {
         if let feedback = folderAccessFeedback {
             folderAccessFeedback = feedback.relocalized(from: previous, to: selected)
         }
+        scanBothSession?.sharedReview?.relocalizeBlockingMessage(from: previous, to: selected)
+        previousScanBothSession?.sharedReview?.relocalizeBlockingMessage(from: previous, to: selected)
         if let failure = importFailure {
             importFailure = ImportFailureState(
                 operation: failure.operation,
@@ -914,11 +943,6 @@ final class AppModel: ObservableObject {
     var isReviewingScanBothVolume: Bool { scanBothSession?.reviewingJobID != nil }
     var isScanBothPlanLocked: Bool {
         isReviewingScanBothVolume && scanBothSession?.hasStartedImports == true
-    }
-    var scanBothReviewDisconnectMessage: String? {
-        guard let session = scanBothSession, let entry = session.reviewingEntry,
-              session.removedMountPaths.contains(entry.volume.mountPath) else { return nil }
-        return L10n.tr("Card is not mounted")
     }
     private var reviewSharedDestinationPath: String? {
         isReviewingScanBothVolume ? scanBothSession?.destinationPath : nil
@@ -1359,6 +1383,7 @@ final class AppModel: ObservableObject {
             return
         }
         folderAccessFeedback = nil
+        rebuildSharedScanBothReview()
         if isReviewingScanBothVolume {
             destinationPathDidChange()
         }
@@ -2386,7 +2411,9 @@ final class AppModel: ObservableObject {
         return "file:\(row.id)"
     }
 
-    private func buildPreviewDestinationDirectories(rows: [ImportPreviewRow]) -> [ImportPreviewDestination] {
+    private func buildPreviewDestinationDirectories(
+        rows: [ImportPreviewRow], sharedRoot: URL? = nil
+    ) -> [ImportPreviewDestination] {
         let grouped = Dictionary(grouping: rows.filter(\.willCopy)) { row in
             row.destinationPath.map {
                 URL(fileURLWithPath: $0, isDirectory: false).deletingLastPathComponent().path
@@ -2395,7 +2422,7 @@ final class AppModel: ObservableObject {
 
         return grouped
             .map { path, rows in
-                let rootAndRelativePath = previewDestinationRoot(for: path, rows: rows)
+                let rootAndRelativePath = previewDestinationRoot(for: path, rows: rows, sharedRoot: sharedRoot)
                 return ImportPreviewDestination(
                     path: path,
                     root: rootAndRelativePath.root,
@@ -2409,9 +2436,15 @@ final class AppModel: ObservableObject {
 
     private func previewDestinationRoot(
         for destinationPath: String,
-        rows: [ImportPreviewRow]
+        rows: [ImportPreviewRow],
+        sharedRoot: URL?
     ) -> (root: ImportPreviewDestination.Root, relativePath: String) {
         let destination = URL(fileURLWithPath: destinationPath, isDirectory: true).standardizedFileURL
+        if let sharedRoot {
+            return isDescendant(destination, of: sharedRoot)
+                ? (.library, relativePath(from: sharedRoot, to: destination))
+                : (.other, destination.path)
+        }
         let roots = effectiveDestinationRoots
         let photosRoot = roots.photosURL
         let videosRoot = roots.videosURL
@@ -2451,13 +2484,15 @@ final class AppModel: ObservableObject {
         return components.joined(separator: "/")
     }
 
-    private func buildPreviewSpaceRequirements(rows: [ImportPreviewRow]) -> [ImportPreviewSpaceRequirement] {
+    private func buildPreviewSpaceRequirements(
+        rows: [ImportPreviewRow], usingPlanHistory: Bool = false
+    ) -> [ImportPreviewSpaceRequirement] {
         var grouped: [String: (capacity: VolumeCapacity, requiredBytes: Int64)] = [:]
         var unknownRequirements: [ImportPreviewSpaceRequirement] = []
         let rowsNeedingSpace = rows.filter { row in
             row.willCopy
                 && row.size > 0
-                && (isReviewingScanBothVolume || !isKnownImportedFile(row))
+                && (usingPlanHistory || isReviewingScanBothVolume || !isKnownImportedFile(row))
         }
         let requiredByDirectory = Dictionary(grouping: rowsNeedingSpace) { row in
             row.destinationPath.map {
@@ -2646,15 +2681,29 @@ final class AppModel: ObservableObject {
         return plan
     }
 
-    func setReimportSelection(_ fileIDs: Set<Int64>, requested: Bool) {
+    func setReimportSelection(_ fileIDs: Set<Int64>, requested: Bool, volumeID: UUID? = nil) {
         guard !isWorking, !isEjectingSource, !isScanBothPlanLocked, importUIPhase == .review,
-              let jobID = currentSummary?.jobID, let databaseURL else { return }
+              let databaseURL else { return }
+        let jobID: String
+        let rows: [ImportPreviewRow]
+        if let volumeID {
+            guard let session = scanBothSession, !session.hasStartedImports,
+                  let entry = session.entries.first(where: { $0.id == volumeID && $0.awaitsImport }),
+                  let id = entry.jobID, !needsRescan(id),
+                  let volumePlan = session.sharedReview?.volumes[volumeID] else { return }
+            jobID = id
+            rows = volumePlan.rows
+        } else {
+            guard let id = currentSummary?.jobID else { return }
+            jobID = id
+            rows = previewRows
+        }
 
         // Treat a multi-lens recording as one selection, even from a single lens row.
-        let recordings = Set(previewRows.compactMap { row in
+        let recordings = Set(rows.compactMap { row in
             fileIDs.contains(row.id) && row.visualGroupKind == .insta360Clip ? row.visualGroupID : nil
         })
-        let selectedIDs = Set(previewRows.compactMap { row -> Int64? in
+        let selectedIDs = Set(rows.compactMap { row -> Int64? in
             guard requested ? row.canReimport : row.canSkipReimport else { return nil }
             let selectedRecording = row.visualGroupKind == .insta360Clip
                 && row.visualGroupID.map(recordings.contains) == true
@@ -2683,6 +2732,12 @@ final class AppModel: ObservableObject {
 
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
+                    if volumeID != nil {
+                        self.loadSharedScanBothReview()
+                        if self.selectedJobID == jobID { self.selectedJobFiles = files }
+                        self.finishImportAttempt(attemptID, event: .endAuxiliaryOperation)
+                        return
+                    }
                     self.refreshScanBothReviewHistory(files: files)
                     self.currentPreviewFiles = files
                     if self.selectedJobID == jobID {
@@ -2912,8 +2967,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                     }
                     self.useOriginalInsta360Folders = false
@@ -2929,8 +2983,7 @@ final class AppModel: ObservableObject {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     self.validatePaths()
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.refreshScanBothReviewHistory(files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                         self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: Self.errorMessage(for: error))
@@ -2980,9 +3033,7 @@ final class AppModel: ObservableObject {
                         self.invalidateScansAtUnmount(expectedSource.mountURL)
                     }
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobID = jobID
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         if self.currentSummary?.jobID == jobID {
                             self.currentPreviewFiles = snapshot.files
                         } else {
@@ -3016,8 +3067,7 @@ final class AppModel: ObservableObject {
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: message)
                     }
                     self.finishImportAttempt(
@@ -3028,6 +3078,15 @@ final class AppModel: ObservableObject {
                 importLogger.error("Import failed errorType=\(String(describing: type(of: error)), privacy: .public)")
             }
         }
+    }
+
+    private func updateHistoryAfterInterruptedCopy(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
+        self.jobs = jobs
+        guard selectedJobID == jobID else { return }
+        historyDetailTask?.cancel()
+        historyDetailTask = nil
+        selectedJobFiles = files
+        isHistoryDetailLoading = false
     }
 
     private func recordScanBothInterruption(
@@ -3308,6 +3367,9 @@ final class AppModel: ObservableObject {
         sourcePathDidChange()
         resetImportDraftFromDefaults()
         selection = .import
+        session.sharedReview = ScanBothReview(
+            shootName: location, mediaSelection: importMediaSelection, folderGrouping: folderGrouping
+        )
         let sharedPhotos = validateScanBothDestination(photosPath)
         let sharedVideos = validateScanBothDestination(videosPath)
         if sharedPhotos.isUsable, sharedVideos.isUsable,
@@ -3339,6 +3401,7 @@ final class AppModel: ObservableObject {
                 )
             } else {
                 statusMessage = ""
+                loadSharedScanBothReview()
                 finishScanAttempt(attemptID, event: .scanSucceeded)
             }
         }
@@ -3352,7 +3415,7 @@ final class AppModel: ObservableObject {
                 path: sourceURL.path, purpose: .source, allowsWhitespaceFallback: false
             )
             guard validation.isUsable else { throw ScanBothIssue.failed(validation.message) }
-            // The individual review checks destinations using the shared folder and the confirmed plan options.
+            // Destination paths are planned after both sources have been scanned.
             let request = scanRequest(
                 mountURL: URL(fileURLWithPath: validation.expandedPath, isDirectory: true),
                 sourceVolume: volume, plansDestinations: false
@@ -3417,6 +3480,253 @@ final class AppModel: ObservableObject {
     private func liveScanBothVolume(matching volume: MountedVolume) -> MountedVolume? {
         guard scanBothSession?.removedMountPaths.contains(volume.mountPath) == false else { return nil }
         return scanBothMountLookup(volume)
+    }
+
+    func updateSharedScanBothReview<Value>(_ field: WritableKeyPath<ScanBothReview, Value>, to value: Value) {
+        guard !isWorking, !isEjectingSource, scanBothSession?.hasStartedImports == false,
+              var review = scanBothSession?.sharedReview else { return }
+        review[keyPath: field] = value
+        if review.mediaSelection != .videosOnly { review.includeSidecars = false }
+        scanBothSession?.sharedReview = review
+        folderAccessFeedback = nil
+        rebuildSharedScanBothReview()
+    }
+
+    func includeScanBothImport(_ entryID: UUID) {
+        guard !isWorking, !isEjectingSource else { return }
+        scanBothSession?.includeEntry(entryID)
+        folderAccessFeedback = nil
+        rebuildSharedScanBothReview()
+    }
+
+    @discardableResult
+    private func loadSharedScanBothReview() -> Bool {
+        guard var session = scanBothSession, var review = session.sharedReview,
+              let jobRepository, let dedupeRepository else { return false }
+        do {
+            for entry in session.entries {
+                guard let summary = entry.summary, !session.removedMountPaths.contains(entry.volume.mountPath) else {
+                    review.sources[entry.id] = nil
+                    continue
+                }
+                let files = try jobRepository.fetchJobFiles(jobID: summary.jobID)
+                let engine = ImportEngine(
+                    jobRepository: jobRepository, dedupeRepository: dedupeRepository,
+                    portableReceiptsEnabled: portableImportReceiptsEnabled, reviewedSourceFiles: entry.reviewedSourceFiles
+                )
+                review.sources[entry.id] = ScanBothReview.Source(
+                    files: files,
+                    history: engine.refreshedReviewHistory(files: files, sourcePath: summary.mountPath)
+                )
+            }
+            session.sharedReview = review
+            scanBothSession = session
+            rebuildSharedScanBothReview()
+            return true
+        } catch {
+            showFolderAccessError { Self.errorMessage(for: error) }
+            return false
+        }
+    }
+
+    private func rebuildSharedScanBothReview() {
+        guard var session = scanBothSession, var review = session.sharedReview else { return }
+        let usableRoot = session.destinationRoot.flatMap { $0.matches() ? $0 : nil }
+        if !session.hasStartedImports {
+            updateSharedScanBothSessions(session: session, review: &review, root: usableRoot)
+        }
+        review.volumes = Dictionary(uniqueKeysWithValues: session.entries.compactMap { entry in
+            guard let summary = entry.summary, let source = review.sources[entry.id] else { return nil }
+            let volume = makeSharedScanBothVolumePlan(
+                summary: summary, source: source, review: review, root: usableRoot
+            )
+            return (entry.id, volume)
+        })
+        review.blockingMessage = sharedScanBothBlockingMessage(session: session, review: review)
+        session.sharedReview = review
+        scanBothSession = session
+    }
+
+    private func updateSharedScanBothSessions(
+        session: ScanBothSession, review: inout ScanBothReview, root: ReviewedImportDestinations.Root?
+    ) {
+        let entries = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
+        let files = entries.flatMap { review.sources[$0.id]?.files ?? [] }
+        let sessions = makePreviewSessions(
+            files: files, defaultLabel: review.shootName, existing: [:],
+            inclusion: (review.mediaSelection.includes(.photo), review.mediaSelection.includes(.video), review.includeSidecars)
+        )
+        let previousDates = Set(review.sessions.map(\.date))
+        review.sessions = sessions
+        review.hiddenSessions = [:]
+        guard review.folderGrouping == .oneShootFolder, let root else { return }
+
+        // Use the last displayed range for destination checks while retaining choices for all scanned dates.
+        review.hiddenSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.date, $0) })
+        if !previousDates.isEmpty {
+            review.sessions = sessions.filter { previousDates.contains($0.date) }
+        }
+        let filter = ImportPreviewSessionFilter()
+        var dates: Set<String> = []
+        for entry in entries {
+            guard let source = review.sources[entry.id], let summary = entry.summary else { continue }
+            let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
+            let plans = builder.plans(files: source.files, refreshedHistory: source.history)
+            dates.formUnion(filter.visibleSessions(
+                files: source.files, plans: plans, sessions: sessions, importMediaSelection: review.mediaSelection,
+                organizationPreset: builder.organizationPreset, folderGrouping: review.folderGrouping
+            ).map(\.date))
+        }
+        review.sessions = sessions.filter { dates.contains($0.date) }
+    }
+
+    private func sharedScanBothPlanBuilder(
+        review: ScanBothReview, root: ReviewedImportDestinations.Root, summary: ScanSummary
+    ) -> ImportPlanBuilder {
+        ImportPlanBuilder(
+            sessions: review.sessions, mediaSelection: review.mediaSelection,
+            organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
+            roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
+            fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
+            hiddenSessions: review.hiddenSessions
+        )
+    }
+
+    private func makeSharedScanBothVolumePlan(
+        summary: ScanSummary, source: ScanBothReview.Source, review: ScanBothReview,
+        root: ReviewedImportDestinations.Root?
+    ) -> ScanBothReview.VolumePlan {
+        guard let root else {
+            let plans = source.files.map { file in
+                let disposition = file.knownSource.map { ImportPlanDisposition.known($0) } ?? .notReady
+                return ImportFilePlan(update: nil, willCopy: false, disposition: disposition, destinationPath: nil)
+            }
+            return ScanBothReview.VolumePlan(
+                rows: makePreviewRows(files: source.files, plans: plans), totals: .empty, destinations: [], confirmation: nil
+            )
+        }
+        let draft = ImportDraft(
+            sourcePath: summary.mountPath, photosPath: root.url.path, videosPath: root.url.path,
+            shootName: review.shootName, workflowProfile: review.mediaSelection == .videosOnly ? .footageBackup : .mixedShootSession,
+            mediaSelection: review.mediaSelection, destinationLayout: review.destinationLayout,
+            folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions
+        )
+        let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
+        let plans = builder.plans(files: source.files, refreshedHistory: source.history)
+        let rows = makePreviewRows(files: source.files, plans: plans)
+        let totals = buildPreviewTotals(rows: rows)
+        let destinations = buildPreviewDestinationDirectories(rows: rows, sharedRoot: root.resolvedURL)
+        let confirmation = ReviewedImportDestinations(plans: plans, root: root).map {
+            ScanBothSession.Confirmation(
+                draft: draft, plans: plans, destinations: $0, copyFileCount: totals.copyFiles,
+                destinationPaths: destinations.map(\.path), sharedBuilder: builder
+            )
+        }
+        return ScanBothReview.VolumePlan(rows: rows, totals: totals, destinations: destinations, confirmation: confirmation)
+    }
+
+    private func sharedScanBothBlockingMessage(session: ScanBothSession, review: ScanBothReview) -> RelocalizableMessage? {
+        guard session.destinationRoot != nil else { return nil }
+        let pending = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
+        guard !pending.isEmpty else { return nil }
+        let volumes = pending.compactMap { review.volumes[$0.id] }
+        let approvals = volumes.compactMap(\.confirmation)
+        let render: () -> String
+        if volumes.contains(where: \.hasConflict) {
+            render = { L10n.tr("Resolve filename conflicts before starting imports.") }
+        } else if approvals.count != pending.count {
+            render = { L10n.tr("The destination folder is unavailable.") }
+        } else if approvals.count == 2,
+                  let collision = approvals[0].destinations.firstDestinationCollision(
+                      in: approvals[0].plans, with: approvals[1].destinations, siblingPlans: approvals[1].plans
+                  ) {
+            switch collision {
+            case .filename(let filename):
+                render = { L10n.tr("Both volumes target \(filename) in the same folder. Skip one volume to continue.") }
+            case .fileAtFolderPath(let path):
+                render = { L10n.tr("The path \(path) is needed as both a file and a folder. Skip one volume to continue.") }
+            }
+        } else if let failure = buildPreviewSpaceRequirements(
+            rows: volumes.flatMap(\.rows), usingPlanHistory: true
+        ).first(where: { !$0.isSatisfied }) {
+            render = failure.isKnown ? { L10n.tr("Not enough space in \(failure.displayPath)") }
+                : { L10n.tr("Could not check available space in \(failure.displayPath)") }
+        } else {
+            return nil
+        }
+        return RelocalizableMessage(render(), render: render)
+    }
+
+    var canStartSharedScanBothImports: Bool {
+        guard !isWorking, !isEjectingSource,
+              let session = scanBothSession, let review = session.sharedReview,
+              session.disconnectedPendingEntry == nil,
+              session.destinationRoot != nil, session.entries.allSatisfy({ entry in
+                  entry.isResolved || entry.awaitsImport && entry.jobID.map { !needsRescan($0) } == true
+              }) else { return false }
+        return !review.queuedEntries(in: session).isEmpty || review.blockingMessage != nil
+    }
+
+    func startSharedScanBothImports() {
+        guard canStartSharedScanBothImports, let previous = scanBothSession?.sharedReview,
+              let session = scanBothSession else { return }
+        guard let root = session.destinationRoot, root.matches(), scanBothDestinationValidation.isUsable,
+              !scanBothDestinationNeedsAccess else {
+            showFolderAccessError { [weak self] in
+                self?.scanBothDestinationChangeMessage ?? L10n.tr("Choose usable destination folders")
+            }
+            return
+        }
+        for volume in session.plannedCopyVolumes where liveScanBothVolume(matching: volume) == nil {
+            invalidateScansAtUnmount(volume.mountURL)
+            showFolderAccessError { Self.importDisconnectedMessage(volume.name) }
+            return
+        }
+        guard loadAndValidateSharedScanBothReview(previous, session: session) else { return }
+        guard purchaseManager.canStartImport else {
+            purchaseManager.isShowingPurchase = true
+            return
+        }
+        guard let refreshed = scanBothSession?.sharedReview, !refreshed.queuedEntries(in: session).isEmpty else { return }
+        for entry in session.entries where entry.awaitsImport {
+            guard let jobID = entry.jobID, let volume = refreshed.volumes[entry.id] else { return }
+            if volume.totals.copyFiles == 0 {
+                scanBothSession?.skipEntry(entry.id)
+            } else {
+                scanBothSession?.setConfirmation(volume.confirmation, for: jobID)
+            }
+        }
+        folderAccessFeedback = nil
+        isRunningScanBothImports = true
+        startNextScanBothImport()
+    }
+
+    private func loadAndValidateSharedScanBothReview(_ previous: ScanBothReview, session: ScanBothSession) -> Bool {
+        guard loadSharedScanBothReview(), let refreshed = scanBothSession?.sharedReview else { return false }
+        if refreshed.blockingMessage != nil {
+            // The footer already shows this live plan error. Keeping a second copy would outlive changes to the plan.
+            folderAccessFeedback = nil
+            return false
+        }
+        for entry in session.entries where entry.awaitsImport {
+            guard let summary = entry.summary, let files = refreshed.sources[entry.id]?.files,
+                  let volume = refreshed.volumes[entry.id], let confirmation = volume.confirmation else { return false }
+            let validation = PathValidator().validate(path: summary.mountPath, purpose: .source, allowsWhitespaceFallback: false)
+            guard validation.isUsable,
+                  entry.reviewedSourceFiles.map({
+                      ReviewedFileIdentity.matchesSources(of: confirmation.plans, files: files, scanned: $0)
+                  }) != false else {
+                requireRescan(for: summary.jobID)
+                return false
+            }
+            let shown = previous.volumes[entry.id]
+            guard volume.rows == shown?.rows, confirmation.plans == shown?.confirmation?.plans,
+                  shown?.confirmation?.destinations.matches() == true else {
+                showFolderAccessError { L10n.tr("The import plan changed. Review it before copying.") }
+                return false
+            }
+        }
+        return true
     }
 
     func reviewScanBothVolume(_ entryID: UUID) {
@@ -3486,6 +3796,24 @@ final class AppModel: ObservableObject {
             showFolderAccessError { Self.importDisconnectedMessage(missing.name) }
             return
         }
+        if let builder = confirmation.sharedBuilder {
+            guard confirmation.destinations.matches() else {
+                scanBothSession?.setConfirmation(nil, for: summary.jobID)
+                returnToScanBothResults()
+                showFolderAccessError { L10n.tr("The import plan changed. Review it before copying.") }
+                return
+            }
+            activateSharedScanBothVolume(summary)
+            let siblingApprovals = session.entries.compactMap { sibling in
+                sibling.id == entry.id ? nil : sibling.confirmation?.destinations
+            }
+            startImport(
+                jobID: summary.jobID, databaseURL: databaseURL,
+                builder: builder, approvedPlans: confirmation.plans,
+                reviewedDestinations: confirmation.destinations.sharingMaterializedDirectories(with: siblingApprovals)
+            )
+            return
+        }
         guard openScanBothVolume(entry, summary: summary) else {
             scanBothSession?.setConfirmation(nil, for: summary.jobID)
             return
@@ -3502,6 +3830,16 @@ final class AppModel: ObservableObject {
             builder: plan.builder, approvedPlans: confirmation.plans,
             reviewedDestinations: confirmation.destinations.sharingMaterializedDirectories(with: siblingApprovals)
         )
+    }
+
+    private func activateSharedScanBothVolume(_ summary: ScanSummary) {
+        scanBothSession?.reviewingJobID = summary.jobID
+        currentSummary = summary
+        rescanContext = nil
+        insta360RescanRecovery = nil
+        folderAccessFeedback = nil
+        currentPreviewFiles = []
+        recoverImportWorkspace()
     }
 
     private func openScanBothVolume(_ entry: ScanBothSession.Entry, summary: ScanSummary) -> Bool {
@@ -3584,15 +3922,18 @@ final class AppModel: ObservableObject {
         clearPreviewPlanCache()
         resetImportDraftFromDefaults()
         transitionImportWorkspace(.recover(hasScannedJob: true))
+        loadSharedScanBothReview()
     }
 
     func skipScanBothImport(_ entryID: UUID) {
         guard !isWorking, !isEjectingSource,
-              let entry = scanBothSession?.entries.first(where: { $0.id == entryID }), entry.canSkip else { return }
+              let session = scanBothSession, let entry = session.entries.first(where: { $0.id == entryID }),
+              entry.canSkip, !session.isDisconnected(entry) else { return }
         if scanBothSession?.reviewingEntry?.id == entryID {
             returnToScanBothResults()
         }
         scanBothSession?.skipEntry(entryID)
+        rebuildSharedScanBothReview()
         if folderAccessFeedbackIsScanBothCollision {
             folderAccessFeedback = nil
         }
@@ -4811,6 +5152,7 @@ final class AppModel: ObservableObject {
 
         try dedupeRepository.forgetImportedFiles(jobID: job.id)
         refreshHistory()
+        loadSharedScanBothReview()
     }
 
     func selectedJob() -> ImportJob? {
@@ -5295,10 +5637,11 @@ final class AppModel: ObservableObject {
     private func makePreviewSessions(
         files: [JobFileRecord],
         defaultLabel: String,
-        existing: [String: ImportPreviewSession]
+        existing: [String: ImportPreviewSession],
+        inclusion: (photos: Bool, videos: Bool, sidecars: Bool)? = nil
     ) -> [ImportPreviewSession] {
         let grouped = Dictionary(grouping: files) { ImportPlanBuilder.sessionDate(for: $0) }
-        let defaults = defaultDateInclusion
+        let defaults = inclusion ?? defaultDateInclusion
         let normalizedDefaultLabel = Self.defaultSessionLabel(for: defaultLabel)
         let cardHasVideos = files.contains { $0.mediaKind == .video }
 

@@ -653,6 +653,7 @@
 "Rescan Source" = "Rescan Source";
 "Restore the original destination folder or start a new scan." = "Restore the original destination folder or start a new scan.";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan.";
+"%@ disconnected. Reconnect it and scan again." = "%@ disconnected. Reconnect it and scan again.";
 "Import stopped because %@ disconnected." = "Import stopped because %@ disconnected.";
 "Discard pending scan results?" = "Discard pending scan results?";
 "Keep Scan Results" = "Keep Scan Results";
@@ -663,3 +664,8 @@
 "The plan includes both Insta360 lens files in the selected destination." = "The plan includes both Insta360 lens files in the selected destination.";
 "The source is missing an Insta360 lens file. Scan the folder containing both files." = "The source is missing an Insta360 lens file. Scan the folder containing both files.";
 "An existing Insta360 lens file could not be verified. Choose a different folder for both files." = "An existing Insta360 lens file could not be verified. Choose a different folder for both files.";
+"Resolve filename conflicts before starting imports." = "Resolve filename conflicts before starting imports.";
+"Both volumes target %@ in the same folder. Skip one volume to continue." = "Both volumes target %@ in the same folder. Skip one volume to continue.";
+"The path %@ is needed as both a file and a folder. Skip one volume to continue." = "The path %@ is needed as both a file and a folder. Skip one volume to continue.";
+"Import order" = "Import order";
+"Include" = "Include";

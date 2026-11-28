@@ -10,4 +10,9 @@ public enum MediaFileHeuristics {
         let ext = file.ext.lowercased(with: Locale(identifier: "en_US_POSIX"))
         return ext == ".jpg" || ext == ".jpeg"
     }
+
+    public static func isOptionalVideoSupportFile(_ file: JobFileRecord) -> Bool {
+        let ext = file.ext.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        return ext != "lrv" && (file.mediaKind == .unsupported || isLikelyVideoPreviewJPEG(file))
+    }
 }

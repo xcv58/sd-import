@@ -653,6 +653,7 @@
 "Rescan Source" = "Réanalyser la source";
 "Restore the original destination folder or start a new scan." = "Rétablissez le dossier de destination d’origine ou lancez une nouvelle analyse.";
 "Starting a new scan closes this Scan Both session. Any remaining volumes will need a new scan." = "Une nouvelle analyse met fin à cette session d’analyse des deux volumes. Vous devrez analyser à nouveau les volumes restants.";
+"%@ disconnected. Reconnect it and scan again." = "%@ a été déconnecté. Reconnectez-le et relancez l’analyse.";
 "Import stopped because %@ disconnected." = "L’importation s’est arrêtée à la suite de la déconnexion de %@.";
 "Discard pending scan results?" = "Abandonner les résultats de l’analyse en attente ?";
 "Keep Scan Results" = "Conserver les résultats";
@@ -663,3 +664,8 @@
 "The plan includes both Insta360 lens files in the selected destination." = "Le plan inclut les deux fichiers d’objectif Insta360 dans la destination sélectionnée.";
 "The source is missing an Insta360 lens file. Scan the folder containing both files." = "Il manque un fichier d’objectif Insta360 dans la source. Analysez le dossier qui contient les deux fichiers.";
 "An existing Insta360 lens file could not be verified. Choose a different folder for both files." = "Un fichier d’objectif Insta360 existant n’a pas pu être vérifié. Choisissez un autre dossier pour les deux fichiers.";
+"Resolve filename conflicts before starting imports." = "Résolvez les conflits de noms de fichiers avant de lancer les imports.";
+"Both volumes target %@ in the same folder. Skip one volume to continue." = "Les deux volumes prévoient de copier %@ dans le même dossier. Ignorez un volume pour continuer.";
+"The path %@ is needed as both a file and a folder. Skip one volume to continue." = "Le chemin %@ est requis à la fois comme fichier et comme dossier. Ignorez un volume pour continuer.";
+"Import order" = "Ordre d’importation";
+"Include" = "Inclure";
