@@ -286,6 +286,7 @@ Terminal progress states:
 - `Eject source device after a successful import` is an opt-in setting and defaults off.
 - Automatic ejection requires at least one copied file, an error-free imported job, and a currently mounted removable volume whose UUID matches the scanned job.
 - In Scan Both, review one plan with shared settings and file details for each volume. Skip or include each volume before starting. Start Imports checks the whole plan before copying the included volumes in order. If the copy plan changes, the app shows the updated review before copying. Device ejection waits for both volumes to be resolved.
+- Scan Both uses one **One Shoot** date range across the included volumes. Dates that contain only previously imported files stay outside the range unless the user selects those files for re-import. **Videos** uses the footage backup layout and offers optional camera support files.
 - A failed or cancelled scan of a still-mounted volume can be explicitly skipped. The combined results retain the scan error and show a manual Eject action. It becomes available when the session is resolved and the device passes the eject checks.
 - In Scan Both, only a successful copy can trigger automatic ejection. Skipping a volume never triggers it. If a user skips an attempted import that did not succeed, the session offers manual ejection instead.
 - Non-removable volumes, disk images, UUID mismatches, cancelled imports, and imports with failures are never ejected automatically.

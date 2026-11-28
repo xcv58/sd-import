@@ -5,7 +5,20 @@ struct ScanBothReview {
     struct Source {
         let files: [JobFileRecord]
         let history: [Int64: ImportHistoryMatch]
-        let mediaContent: MediaContentProfile
+        let photoCount: Int
+        let videoCount: Int
+        let supportFileCount: Int
+
+        init(files: [JobFileRecord], history: [Int64: ImportHistoryMatch]) {
+            self.files = files
+            self.history = history
+            let recordings = Insta360ClipDetector().groups(files: files)
+            let recordingPaths = Set(recordings.flatMap { $0.files.map(\.sourcePath) })
+            let standalone = files.filter { !recordingPaths.contains($0.sourcePath) }
+            photoCount = standalone.count { $0.mediaKind == .photo && $0.decision != .unsupported }
+            videoCount = recordings.count + standalone.count { $0.mediaKind == .video && $0.decision != .unsupported }
+            supportFileCount = standalone.count(where: MediaFileHeuristics.isOptionalVideoSupportFile)
+        }
     }
 
     struct VolumePlan {
@@ -38,10 +51,16 @@ struct ScanBothReview {
     var shootName: String
     var mediaSelection: ImportMediaSelection
     var folderGrouping: ImportFolderGrouping
+    var includeSidecars = false
     var sources: [UUID: Source] = [:]
     var volumes: [UUID: VolumePlan] = [:]
     var sessions: [ImportPlanSession] = []
+    var hiddenSessions: [String: ImportPlanSession] = [:]
     var blockingMessage: String?
+
+    var destinationLayout: ImportDestinationLayout {
+        mediaSelection == .videosOnly ? .footageBackup : .singleLibrary
+    }
 
     func queuedEntries(in session: ScanBothSession) -> [ScanBothSession.Entry] {
         session.entries.filter {

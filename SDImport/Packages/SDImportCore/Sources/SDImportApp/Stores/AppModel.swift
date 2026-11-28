@@ -3477,8 +3477,11 @@ final class AppModel: ObservableObject {
     }
 
     func updateSharedScanBothReview<Value>(_ field: WritableKeyPath<ScanBothReview, Value>, to value: Value) {
-        guard !isWorking, !isEjectingSource, scanBothSession?.hasStartedImports == false else { return }
-        scanBothSession?.sharedReview?[keyPath: field] = value
+        guard !isWorking, !isEjectingSource, scanBothSession?.hasStartedImports == false,
+              var review = scanBothSession?.sharedReview else { return }
+        review[keyPath: field] = value
+        if review.mediaSelection != .videosOnly { review.includeSidecars = false }
+        scanBothSession?.sharedReview = review
         folderAccessFeedback = nil
         rebuildSharedScanBothReview()
     }
@@ -3507,8 +3510,7 @@ final class AppModel: ObservableObject {
                 )
                 review.sources[entry.id] = ScanBothReview.Source(
                     files: files,
-                    history: engine.refreshedReviewHistory(files: files, sourcePath: summary.mountPath),
-                    mediaContent: ImportWorkflowRecommender().recommend(files: files)
+                    history: engine.refreshedReviewHistory(files: files, sourcePath: summary.mountPath)
                 )
             }
             session.sharedReview = review
@@ -3523,17 +3525,10 @@ final class AppModel: ObservableObject {
 
     private func rebuildSharedScanBothReview() {
         guard var session = scanBothSession, var review = session.sharedReview else { return }
-        // A single shoot uses the same capture-date range for every included volume.
+        let usableRoot = session.destinationRoot.flatMap { $0.matches() ? $0 : nil }
         if !session.hasStartedImports {
-            let files = session.entries.filter(\.awaitsImport).flatMap { review.sources[$0.id]?.files ?? [] }
-            review.sessions = makePreviewSessions(
-                files: files.filter { review.mediaSelection.includes($0.mediaKind) },
-                defaultLabel: review.shootName, existing: [:],
-                inclusion: (review.mediaSelection.includes(.photo), review.mediaSelection.includes(.video), false)
-            )
+            updateSharedScanBothSessions(session: session, review: &review, root: usableRoot)
         }
-        let root = session.destinationRoot
-        let usableRoot = root.flatMap { $0.matches() ? $0 : nil }
         review.volumes = Dictionary(uniqueKeysWithValues: session.entries.compactMap { entry in
             guard let summary = entry.summary, let source = review.sources[entry.id] else { return nil }
             let volume = makeSharedScanBothVolumePlan(
@@ -3544,6 +3539,51 @@ final class AppModel: ObservableObject {
         review.blockingMessage = sharedScanBothBlockingMessage(session: session, review: review)
         session.sharedReview = review
         scanBothSession = session
+    }
+
+    private func updateSharedScanBothSessions(
+        session: ScanBothSession, review: inout ScanBothReview, root: ReviewedImportDestinations.Root?
+    ) {
+        let entries = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
+        let files = entries.flatMap { review.sources[$0.id]?.files ?? [] }
+        let sessions = makePreviewSessions(
+            files: files, defaultLabel: review.shootName, existing: [:],
+            inclusion: (review.mediaSelection.includes(.photo), review.mediaSelection.includes(.video), review.includeSidecars)
+        )
+        let previousDates = Set(review.sessions.map(\.date))
+        review.sessions = sessions
+        review.hiddenSessions = [:]
+        guard review.folderGrouping == .oneShootFolder, let root else { return }
+
+        // Use the last displayed range for destination checks while retaining choices for all scanned dates.
+        review.hiddenSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.date, $0) })
+        if !previousDates.isEmpty {
+            review.sessions = sessions.filter { previousDates.contains($0.date) }
+        }
+        let filter = ImportPreviewSessionFilter()
+        var dates: Set<String> = []
+        for entry in entries {
+            guard let source = review.sources[entry.id], let summary = entry.summary else { continue }
+            let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
+            let plans = builder.plans(files: source.files, refreshedHistory: source.history)
+            dates.formUnion(filter.visibleSessions(
+                files: source.files, plans: plans, sessions: sessions, importMediaSelection: review.mediaSelection,
+                organizationPreset: builder.organizationPreset, folderGrouping: review.folderGrouping
+            ).map(\.date))
+        }
+        review.sessions = sessions.filter { dates.contains($0.date) }
+    }
+
+    private func sharedScanBothPlanBuilder(
+        review: ScanBothReview, root: ReviewedImportDestinations.Root, summary: ScanSummary
+    ) -> ImportPlanBuilder {
+        ImportPlanBuilder(
+            sessions: review.sessions, mediaSelection: review.mediaSelection,
+            organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
+            roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
+            fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
+            hiddenSessions: review.hiddenSessions
+        )
     }
 
     private func makeSharedScanBothVolumePlan(
@@ -3561,16 +3601,11 @@ final class AppModel: ObservableObject {
         }
         let draft = ImportDraft(
             sourcePath: summary.mountPath, photosPath: root.url.path, videosPath: root.url.path,
-            shootName: review.shootName, workflowProfile: .mixedShootSession,
-            mediaSelection: review.mediaSelection, destinationLayout: .singleLibrary,
-            folderGrouping: review.folderGrouping, sessions: review.sessions
+            shootName: review.shootName, workflowProfile: review.mediaSelection == .videosOnly ? .footageBackup : .mixedShootSession,
+            mediaSelection: review.mediaSelection, destinationLayout: review.destinationLayout,
+            folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions
         )
-        let builder = ImportPlanBuilder(
-            sessions: review.sessions, mediaSelection: review.mediaSelection,
-            organizationPreset: draft.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
-            roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
-            fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName
-        )
+        let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
         let plans = builder.plans(files: source.files, refreshedHistory: source.history)
         let rows = makePreviewRows(files: source.files, plans: plans)
         let totals = buildPreviewTotals(rows: rows)

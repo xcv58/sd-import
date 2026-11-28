@@ -304,8 +304,6 @@ public struct ImportPlanBuilder: Sendable {
         let isInsta360RecordingFile = insta360RecordingMaster != nil
         let isInsta360Proxy = isInsta360RecordingFile
             && file.ext.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "lrv"
-        let isUnmatchedInsta360Proxy = !isInsta360RecordingFile
-            && file.ext.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "lrv"
         let date = Self.sessionDate(for: insta360RecordingMaster ?? file)
         let session = sessions.first { $0.date == date } ?? hiddenSessions[date]
         let label = folderLabel(for: session)
@@ -313,8 +311,7 @@ public struct ImportPlanBuilder: Sendable {
 
         let isFootageSupportFile = organizationPreset == .footageBackup
             && !isInsta360RecordingFile
-            && !isUnmatchedInsta360Proxy
-            && (file.mediaKind == .unsupported || MediaFileHeuristics.isLikelyVideoPreviewJPEG(file))
+            && MediaFileHeuristics.isOptionalVideoSupportFile(file)
             && mediaSelection.includes(.video)
             && (session?.includeSidecars ?? false)
         let shouldTreatAsUnsupported = file.mediaKind == .unsupported

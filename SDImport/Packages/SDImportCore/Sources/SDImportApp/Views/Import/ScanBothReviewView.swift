@@ -198,9 +198,11 @@ struct ScanBothReviewView: View {
     }
 
     private var sharedPlan: some View {
-        let media = session.entries.filter(\.awaitsImport).compactMap { review.sources[$0.id]?.mediaContent }
-        let photoCount = media.reduce(0) { $0 + $1.photoCount }
-        let videoCount = media.reduce(0) { $0 + $1.videoCount }
+        let includedSources = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
+            .compactMap { review.sources[$0.id] }
+        let photoCount = includedSources.reduce(0) { $0 + $1.photoCount }
+        let videoCount = includedSources.reduce(0) { $0 + $1.videoCount }
+        let supportFileCount = includedSources.reduce(0) { $0 + $1.supportFileCount }
         return AppSection(L10n.tr("Import Plan"), systemImage: "list.bullet.rectangle") {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { ImportPlanCopyPills(totals: review.totals(in: session)) }
@@ -214,6 +216,14 @@ struct ScanBothReviewView: View {
                         optionTitle: { $0.displayTitle(photoCount: photoCount, videoCount: videoCount) }
                     )
                     .accessibilityIdentifier("import.scan-both.media")
+                }
+                if review.mediaSelection == .videosOnly, supportFileCount > 0 {
+                    Toggle(
+                        L10n.tr("Include camera support files (\(supportFileCount))"),
+                        isOn: binding(\.includeSidecars)
+                    )
+                    .help(L10n.tr("Includes metadata, proxy, audio, thumbnail, and other camera support files in footage backups."))
+                    .accessibilityIdentifier("import.scan-both.support-files")
                 }
                 ImportPlanOptionRow(L10n.tr("Organize"), maximumControlWidth: ImportFormLayout.compactSegmentedControlWidth) {
                     ImportReviewSegmentedControl(

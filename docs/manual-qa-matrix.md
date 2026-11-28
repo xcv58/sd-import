@@ -98,6 +98,11 @@ Record the build number and per-volume counts.
    destination is still empty. Choose **Start Imports** once. Watch Internal
    copy first and SD Card follow. Verify the files in the chosen destination,
    then check the receipt and History for both imports.
+   Repeat with an older, previously imported file and a newer file to copy.
+   Confirm **One Shoot** uses the newer date and expands the range if you
+   select **Import Anyway** for the older file. In **Videos**, check that a
+   subtitle sidecar or preview JPEG only queues after enabling **Include
+   camera support files**.
 4. Repeat and decline access to one volume when asked. Confirm the skipped
    volume shows its reason and the sibling's scan result remains available.
    If the device can unmount one volume separately, repeat by safely
