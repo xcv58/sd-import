@@ -666,5 +666,6 @@
 "An existing Insta360 lens file could not be verified. Choose a different folder for both files." = "An existing Insta360 lens file could not be verified. Choose a different folder for both files.";
 "Resolve filename conflicts before starting imports." = "Resolve filename conflicts before starting imports.";
 "Both volumes target %@ in the same folder. Skip one volume to continue." = "Both volumes target %@ in the same folder. Skip one volume to continue.";
+"The path %@ is needed as both a file and a folder. Skip one volume to continue." = "The path %@ is needed as both a file and a folder. Skip one volume to continue.";
 "Import order" = "Import order";
 "Include" = "Include";

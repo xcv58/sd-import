@@ -88,6 +88,11 @@ final class OpenImportDestination {
 /// Keeps the approved path and the identity of its deepest existing directory.
 /// New subfolders may appear under that directory without changing the approval.
 public struct ReviewedImportDestinations: Sendable {
+    public enum Collision: Sendable {
+        case filename(String)
+        case fileAtFolderPath(String)
+    }
+
     public struct Root: Sendable {
         private let directory: Directory
 
@@ -204,15 +209,38 @@ public struct ReviewedImportDestinations: Sendable {
     public func firstFilenameCollision(
         in plans: [ImportFilePlan], with sibling: Self, siblingPlans: [ImportFilePlan], recordingOnly: Bool = false
     ) -> String? {
-        let destinations = Set(copyDestinations(in: plans, recordingOnly: recordingOnly).map(\.key))
-        guard !destinations.isEmpty else { return nil }
-        return sibling.copyDestinations(in: siblingPlans, recordingOnly: recordingOnly)
-            .first { destinations.contains($0.key) }?.filename
+        let files = copyDestinations(in: plans, recordingOnly: recordingOnly)
+        let siblingFiles = sibling.copyDestinations(in: siblingPlans, recordingOnly: recordingOnly)
+        return Self.matchingFilename(in: files, with: siblingFiles)
     }
 
-    private func copyDestinations(
-        in plans: [ImportFilePlan], recordingOnly: Bool
-    ) -> [(key: String, filename: String)] {
+    public func firstDestinationCollision(
+        in plans: [ImportFilePlan], with sibling: Self, siblingPlans: [ImportFilePlan]
+    ) -> Collision? {
+        let files = copyDestinations(in: plans, recordingOnly: false)
+        let siblingFiles = sibling.copyDestinations(in: siblingPlans, recordingOnly: false)
+        if let filename = Self.matchingFilename(in: files, with: siblingFiles) {
+            return .filename(filename)
+        }
+        let siblingFolderKeys = sibling.foldersToCreate()
+        if let file = files.first(where: { siblingFolderKeys.contains($0.key) }) {
+            return .fileAtFolderPath(file.url.path)
+        }
+        let folderKeys = foldersToCreate()
+        return siblingFiles.first { folderKeys.contains($0.key) }.map { .fileAtFolderPath($0.url.path) }
+    }
+
+    private struct CopyDestination {
+        let key: String
+        let url: URL
+    }
+
+    private static func matchingFilename(in files: [CopyDestination], with siblingFiles: [CopyDestination]) -> String? {
+        let keys = Set(files.map(\.key))
+        return siblingFiles.first { keys.contains($0.key) }?.url.lastPathComponent
+    }
+
+    private func copyDestinations(in plans: [ImportFilePlan], recordingOnly: Bool) -> [CopyDestination] {
         var caseSensitivity: [URL: Bool] = [:]
         return plans.compactMap { plan in
             guard plan.willCopy, let path = plan.destinationPath else { return nil }
@@ -220,19 +248,39 @@ public struct ReviewedImportDestinations: Sendable {
             guard !recordingOnly || Insta360ClipDetector.isProprietaryRecordingExtension(url.pathExtension),
                   let directory = directories[url.deletingLastPathComponent().path] else { return nil }
 
-            let ancestor = directory.resolvedAncestor
-            let supportsCaseSensitiveNames = caseSensitivity[ancestor] ?? (
-                (try? ancestor.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
-                    .volumeSupportsCaseSensitiveNames == true
+            let resolved = directory.resolvedPath.appendingPathComponent(url.lastPathComponent, isDirectory: false)
+            return CopyDestination(
+                key: Self.destinationKey(for: resolved, volumeAt: directory.resolvedAncestor, caseSensitivity: &caseSensitivity),
+                url: resolved
             )
-            caseSensitivity[ancestor] = supportsCaseSensitiveNames
-            let resolvedPath = directory.resolvedPath.appendingPathComponent(url.lastPathComponent).path
-                .precomposedStringWithCanonicalMapping
-            let key = supportsCaseSensitiveNames ? resolvedPath : resolvedPath.folding(
-                options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX")
-            )
-            return (key, url.lastPathComponent)
         }
+    }
+
+    private func foldersToCreate() -> Set<String> {
+        var keys: Set<String> = []
+        var caseSensitivity: [URL: Bool] = [:]
+        for directory in directories.values {
+            let ancestor = directory.resolvedAncestor
+            var folder = directory.resolvedPath
+            while folder.path != ancestor.path {
+                let key = Self.destinationKey(for: folder, volumeAt: ancestor, caseSensitivity: &caseSensitivity)
+                keys.insert(key)
+                folder.deleteLastPathComponent()
+            }
+        }
+        return keys
+    }
+
+    private static func destinationKey(for url: URL, volumeAt ancestor: URL, caseSensitivity: inout [URL: Bool]) -> String {
+        let supportsCaseSensitiveNames = caseSensitivity[ancestor] ?? (
+            (try? ancestor.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+                .volumeSupportsCaseSensitiveNames == true
+        )
+        caseSensitivity[ancestor] = supportsCaseSensitiveNames
+        let path = url.path.precomposedStringWithCanonicalMapping
+        return supportsCaseSensitiveNames ? path : path.folding(
+            options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX")
+        )
     }
 
     func matches(_ directory: URL) -> Bool {

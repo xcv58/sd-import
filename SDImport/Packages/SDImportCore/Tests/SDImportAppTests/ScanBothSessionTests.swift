@@ -1130,6 +1130,49 @@ struct ScanBothSessionTests {
         }
     }
 
+    @Test("a destination symlink cannot put one volume's output file in the way of the other volume's folder",
+          arguments: [false, true])
+    func blocksSharedFileAtRequiredFolder(swapped: Bool) async throws {
+        let days = [14, 16]
+        let filename = "2023-11-16 Shoot.jpg"
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            let folders = swapped ? [cardFolder, internalFolder] : [internalFolder, cardFolder]
+            for (index, folder) in folders.enumerated() {
+                let file = folder.appendingPathComponent(index == 0 ? filename : "Other.jpg")
+                try Data(file.lastPathComponent.utf8).write(to: file)
+                let date = try #require(Calendar(identifier: .gregorian).date(
+                    from: DateComponents(year: 2023, month: 11, day: days[index], hour: 12)
+                ))
+                try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: file.path)
+            }
+        }) { model, session, _ in
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .byDay)
+            model.updateSharedScanBothReview(\.shootName, to: "Shoot.jpg")
+            let destination = try #require(model.scanBothSession?.destinationRoot?.resolvedURL)
+            let aliasParent = destination.appendingPathComponent("2023-11-14 Shoot.jpg", isDirectory: true)
+            let alias = aliasParent.appendingPathComponent("Photos", isDirectory: true)
+            let blocker = destination.appendingPathComponent(filename)
+            try FileManager.default.createDirectory(at: aliasParent, withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: destination)
+
+            model.startSharedScanBothImports()
+
+            let warning = try #require(model.scanBothSession?.sharedReview?.blockingMessage?.text)
+            #expect(warning.contains(blocker.path))
+            #expect(model.scanBothSession?.hasStartedImports == false)
+            #expect(!model.isWorking)
+            #expect(!FileManager.default.fileExists(atPath: blocker.path))
+
+            model.skipScanBothImport(session.entries[swapped ? 0 : 1].id)
+            #expect(model.scanBothSession?.sharedReview?.blockingMessage == nil)
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            #expect(try Data(contentsOf: blocker) == Data(filename.utf8))
+            #expect(model.scanBothSession?.entries[swapped ? 1 : 0].result?.importedFiles == 1)
+        }
+    }
+
     @Test("a changed second destination stops the whole batch and appears in the shared review")
     func refreshesBothVolumesBeforeStarting() async throws {
         try await withScannedInlinePlans { model, session, roots in
@@ -1149,6 +1192,57 @@ struct ScanBothSessionTests {
             #expect(try FileManager.default.subpathsOfDirectory(atPath: roots.photosURL.path).allSatisfy {
                 !$0.hasSuffix("Internal.jpg")
             })
+        }
+    }
+
+    @Test("a stopped second copy preserves the selected History job and its files")
+    func keepsHistorySelectionWhenSecondCopyStops() async throws {
+        let pendingConflict = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let conflictBytes = Data("External file appeared after the first copy".utf8)
+        try await withScannedInlinePlans(observeCopyProgress: { progress in
+            guard progress.status == "completed" else { return }
+            let path = pendingConflict.withLock { pending in
+                let path = pending
+                pending = nil
+                return path
+            }
+            guard let path else { return }
+            do {
+                try conflictBytes.write(to: path)
+            } catch {
+                Issue.record("Could not add a destination file between copies: \(error)")
+            }
+        }) { model, session, _ in
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let before = try #require(model.scanBothSession)
+            let internalJobID = try #require(before.entries[0].jobID)
+            let cardJobID = try #require(before.entries[1].jobID)
+            let path = try #require(before.sharedReview?.volumes[session.entries[1].id]?.rows.first?.destinationPath)
+            let cardDestination = URL(fileURLWithPath: path)
+            pendingConflict.withLock { $0 = cardDestination }
+
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+
+            #expect(model.scanBothSession?.entries[0].result?.importedFiles == 1)
+            #expect(model.scanBothSession?.entries[1].result == nil)
+            #expect(model.importUIPhase == .review)
+            #expect(model.folderAccessFeedback?.text.contains("The import plan changed") == true)
+            #expect(try Data(contentsOf: cardDestination) == conflictBytes)
+            #expect(model.selectedJobID == internalJobID)
+            #expect(model.selectedJobFiles.map(\.filename) == ["Internal.jpg"])
+            #expect(model.selectedJobFiles.map(\.jobID) == [internalJobID])
+
+            model.loadJobDetail(jobID: cardJobID)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while model.isHistoryDetailLoading, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(!model.isHistoryDetailLoading)
+            #expect(model.selectedJobID == cardJobID)
+            #expect(model.selectedJobFiles.map(\.filename) == ["Card.mp4"])
+            #expect(model.selectedJobFiles.map(\.jobID) == [cardJobID])
         }
     }
 

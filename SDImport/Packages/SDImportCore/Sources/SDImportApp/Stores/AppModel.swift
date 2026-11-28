@@ -2967,8 +2967,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                     }
                     self.useOriginalInsta360Folders = false
@@ -2984,8 +2983,7 @@ final class AppModel: ObservableObject {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     self.validatePaths()
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.refreshScanBothReviewHistory(files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                         self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: Self.errorMessage(for: error))
@@ -3035,9 +3033,7 @@ final class AppModel: ObservableObject {
                         self.invalidateScansAtUnmount(expectedSource.mountURL)
                     }
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobID = jobID
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         if self.currentSummary?.jobID == jobID {
                             self.currentPreviewFiles = snapshot.files
                         } else {
@@ -3071,8 +3067,7 @@ final class AppModel: ObservableObject {
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
                     if let snapshot {
-                        self.jobs = snapshot.jobs
-                        self.selectedJobFiles = snapshot.files
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: message)
                     }
                     self.finishImportAttempt(
@@ -3083,6 +3078,15 @@ final class AppModel: ObservableObject {
                 importLogger.error("Import failed errorType=\(String(describing: type(of: error)), privacy: .public)")
             }
         }
+    }
+
+    private func updateHistoryAfterInterruptedCopy(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
+        self.jobs = jobs
+        guard selectedJobID == jobID else { return }
+        historyDetailTask?.cancel()
+        historyDetailTask = nil
+        selectedJobFiles = files
+        isHistoryDetailLoading = false
     }
 
     private func recordScanBothInterruption(
@@ -3633,10 +3637,15 @@ final class AppModel: ObservableObject {
         } else if approvals.count != pending.count {
             render = { L10n.tr("The destination folder is unavailable.") }
         } else if approvals.count == 2,
-                  let filename = approvals[0].destinations.firstFilenameCollision(
+                  let collision = approvals[0].destinations.firstDestinationCollision(
                       in: approvals[0].plans, with: approvals[1].destinations, siblingPlans: approvals[1].plans
                   ) {
-            render = { L10n.tr("Both volumes target \(filename) in the same folder. Skip one volume to continue.") }
+            switch collision {
+            case .filename(let filename):
+                render = { L10n.tr("Both volumes target \(filename) in the same folder. Skip one volume to continue.") }
+            case .fileAtFolderPath(let path):
+                render = { L10n.tr("The path \(path) is needed as both a file and a folder. Skip one volume to continue.") }
+            }
         } else if let failure = buildPreviewSpaceRequirements(
             rows: volumes.flatMap(\.rows), usingPlanHistory: true
         ).first(where: { !$0.isSatisfied }) {

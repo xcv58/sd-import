@@ -666,5 +666,6 @@
 "An existing Insta360 lens file could not be verified. Choose a different folder for both files." = "無法驗證現有的 Insta360 鏡頭檔案。請選擇其他資料夾來儲存兩個檔案。";
 "Resolve filename conflicts before starting imports." = "請先解決檔案名稱衝突，再開始匯入。";
 "Both volumes target %@ in the same folder. Skip one volume to continue." = "兩個卷宗都要將 %@ 複製到同一個資料夾。請略過其中一個卷宗以繼續。";
+"The path %@ is needed as both a file and a folder. Skip one volume to continue." = "路徑 %@ 同時用於檔案和資料夾。請略過一個卷宗以繼續。";
 "Import order" = "匯入順序";
 "Include" = "包含";
