@@ -223,6 +223,22 @@ struct ImportFileBrowser: View {
     }
 
     private var fileTable: some View {
+        ScrollView(.horizontal) {
+            fileTableRows
+                .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
+                    // Leave room for the column minimums and the disclosure indentation.
+                    max(width, 700)
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .onKeyPress(.space) {
+            presentSelectedQuickLook()
+            return .handled
+        }
+        .accessibilityIdentifier("import.review.file-table")
+    }
+
+    private var fileTableRows: some View {
         LazyVStack(spacing: 0) {
             fileListHeader
 
@@ -250,11 +266,6 @@ struct ImportFileBrowser: View {
                 }
             }
         }
-        .onKeyPress(.space) {
-            presentSelectedQuickLook()
-            return .handled
-        }
-        .accessibilityIdentifier("import.review.file-table")
     }
 
     private var fileListHeader: some View {
@@ -716,58 +727,7 @@ private struct ImportPreviewGridCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(Color.secondary.opacity(0.10))
-
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                } else {
-                    Image(systemName: placeholderImage)
-                        .font(.system(size: 30))
-                        .foregroundStyle(.secondary)
-                }
-
-                if item.primaryRow.mediaKind == .video {
-                    Image(systemName: "play.circle.fill")
-                        .font(.title)
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, .black.opacity(0.45))
-                }
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        Text(item.status)
-                            .font(.caption2)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(.ultraThinMaterial, in: Capsule())
-                    }
-                    Spacer()
-                    if let durationText {
-                        HStack {
-                            Spacer()
-                            Text(durationText)
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(.ultraThinMaterial, in: Capsule())
-                        }
-                    }
-                }
-                .padding(6)
-            }
-            .aspectRatio(4 / 3, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-
+            thumbnail
             Text(item.title)
                 .font(.callout)
                 .fontWeight(.medium)
@@ -806,6 +766,52 @@ private struct ImportPreviewGridCell: View {
             }
             durationText = await thumbnailProvider.durationText(for: sourceURL)
         }
+    }
+
+    private var thumbnail: some View {
+        RoundedRectangle(cornerRadius: 7)
+            .fill(Color.secondary.opacity(0.10))
+            .aspectRatio(4 / 3, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: placeholderImage)
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .overlay {
+                if item.primaryRow.mediaKind == .video {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.45))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                Text(item.status)
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(6)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let durationText {
+                    Text(durationText)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(6)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 7))
     }
 
     private var sourceURL: URL {
