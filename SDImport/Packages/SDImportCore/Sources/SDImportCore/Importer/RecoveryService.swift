@@ -94,6 +94,12 @@ public struct RecoveryService {
             switch disposition {
             case .unavailable:
                 outcome.unavailableFileID = attempt.fileID
+            case .preservedDuringCleanup:
+                outcome.needsReview = true
+                try jobRepository.rejectUnverifiedCopy(
+                    attempt, needsDestinationReview: true,
+                    fileError: SDImportError.copyPreservedAt(attempt.claimedDestination).localizedDescription
+                )
             case .unverifiedDestination(let removedStaging):
                 outcome.removedPartFiles += removedStaging ? 1 : 0
                 let needsReview = attempt.destinationDirectory == nil || attempt.requiresDestinationReview == true
@@ -147,6 +153,7 @@ public struct RecoveryService {
 
     private enum CopyRecoveryDisposition {
         case unavailable
+        case preservedDuringCleanup
         case unverifiedDestination(removedStaging: Bool)
         case published
         case retry(removedStaging: Bool)
@@ -157,6 +164,10 @@ public struct RecoveryService {
         guard attempt.destinationDirectory != nil else { return .unverifiedDestination(removedStaging: false) }
         guard attempt.destinationIsAccessible() else { return .unavailable }
 
+        // The process may have stopped after moving the entry but before checking its contents.
+        if try CopyEngine.fileInfo(at: attempt.claimedDestination) != nil {
+            return .preservedDuringCleanup
+        }
         let staging = try CopyEngine.fileInfo(at: attempt.staging)
         let final = try CopyEngine.fileInfo(at: attempt.destination)
         if staging == nil, let final {

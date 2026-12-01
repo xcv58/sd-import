@@ -21,6 +21,16 @@ struct ImportCopyAttempt: Codable {
 
     var destination: URL { URL(fileURLWithPath: destinationPath) }
 
+    static func recoveryDirectoryName(for id: UUID) -> String {
+        "SD Import Recovery " + id.uuidString
+    }
+
+    var claimedDestination: URL {
+        destination.deletingLastPathComponent()
+            .appendingPathComponent(Self.recoveryDirectoryName(for: id), isDirectory: true)
+            .appendingPathComponent(destination.lastPathComponent)
+    }
+
     var staging: URL {
         destination.deletingLastPathComponent()
             .appendingPathComponent(".sdimport-\(id.uuidString).part")

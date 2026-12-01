@@ -300,28 +300,51 @@ struct MediaScannerImportTests {
         #expect(try fixture.jobRepository.fetchJob(id: summary.jobID)?.status == .importedWithErrors)
     }
 
-    @Test("a reviewed direct copy removes only unchanged reservations on cancellation",
-          arguments: [false, true], [false, true])
-    func cancelsDirectCopy(duringVerification: Bool, outputWasEdited: Bool) throws {
+    enum OutputChange: CaseIterable {
+        case unchanged, editedInPlace, replaced
+    }
+
+    @Test("Scan Both cancellation removes only unchanged direct copies",
+          arguments: [false, true], OutputChange.allCases)
+    func cancelsReviewedDirectCopy(duringVerification: Bool, change: OutputChange) throws {
+        try checkDirectCopyCancellation(reviewedFolders: true, duringVerification: duringVerification, change: change)
+    }
+
+    @Test("single-source cancellation removes only unchanged direct copies",
+          arguments: [false, true], OutputChange.allCases)
+    func cancelsSingleSourceDirectCopy(duringVerification: Bool, change: OutputChange) throws {
+        try checkDirectCopyCancellation(reviewedFolders: false, duringVerification: duringVerification, change: change)
+    }
+
+    private func checkDirectCopyCancellation(reviewedFolders: Bool, duringVerification: Bool, change: OutputChange) throws {
         let fixture = try Fixture()
         let fm = FileManager.default
-        let source = fixture.mountURL.appendingPathComponent("IMG_0001.JPG")
-        let original = Data("sample".utf8)
-        let edited = Data("edited".utf8)
+        let completed = fixture.mountURL.appendingPathComponent("A.MOV")
+        let source = fixture.mountURL.appendingPathComponent("B.MOV")
+        let completedBytes = Data("completed movie".utf8)
+        let chunkSize = 64 * 1024
+        let original = Data(repeating: 1, count: 2 * chunkSize)
+        let edited = Data(repeating: 2, count: duringVerification ? original.count : chunkSize)
+        try fixture.writeFile(completed, bytes: completedBytes)
         try fixture.writeFile(source, bytes: original)
         let summary = try fixture.scanner.scan(fixture.scanRequest(jobID: "direct-copy-cancelled"))
         let files = try fixture.jobRepository.fetchJobFiles(jobID: summary.jobID)
-        let finalPath = try #require(files.first?.plannedDestinationPath)
+        let completedPath = try #require(files.first { $0.filename == completed.lastPathComponent }?.plannedDestinationPath)
+        let finalPath = try #require(files.first { $0.filename == source.lastPathComponent }?.plannedDestinationPath)
+        let finalURL = URL(fileURLWithPath: finalPath)
         let plans = ImportPlanBuilder.plansForStoredImport(files: files)
+        let approval = reviewedFolders ? ReviewedImportDestinations(plans: plans) : nil
+        try #require(!reviewedFolders || approval != nil)
         let engine = ImportEngine(
             jobRepository: fixture.jobRepository, dedupeRepository: fixture.dedupeRepository,
-            copyEngine: CopyEngine(canRenameExclusively: { _ in false }),
-            reviewedDestinations: try #require(ReviewedImportDestinations(plans: plans))
+            copyEngine: CopyEngine(chunkSize: chunkSize, canRenameExclusively: { _ in false }),
+            reviewedDestinations: approval
         )
         var verificationChecks = 0
         var cancelled = false
         #expect(throws: SDImportError.cancelled) {
             _ = try engine.importFiles(jobID: summary.jobID, requiresReviewedDestinations: true, shouldCancel: {
+                if cancelled { return true }
                 guard fm.fileExists(atPath: finalPath) else { return false }
                 if duringVerification {
                     guard let attempts = try? fixture.jobRepository.copyAttempts(jobID: summary.jobID),
@@ -330,32 +353,43 @@ struct MediaScannerImportTests {
                     // First check is before verification. The second is during the digest.
                     guard verificationChecks > 1 else { return false }
                 } else {
-                    // Wait for data to arrive while the exclusive output is still being written.
+                    // Cancel after the first chunk while the final-name output is still truncated.
                     guard let attrs = try? fm.attributesOfItem(atPath: finalPath),
-                          (attrs[.size] as? NSNumber)?.intValue == original.count else { return false }
+                          (attrs[.size] as? NSNumber)?.intValue == chunkSize else { return false }
                 }
-                if outputWasEdited, !cancelled {
-                    do {
-                        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: finalPath))
+                do {
+                    switch change {
+                    case .unchanged:
+                        break
+                    case .editedInPlace:
+                        let handle = try FileHandle(forWritingTo: finalURL)
                         defer { try? handle.close() }
                         try handle.write(contentsOf: edited)
-                    } catch {
-                        Issue.record("Could not edit the reserved output: \(error)")
+                    case .replaced:
+                        try edited.write(to: finalURL, options: .atomic)
                     }
+                } catch {
+                    Issue.record("Could not alter the reserved output: \(error)")
                 }
                 cancelled = true
                 return true
             })
         }
         #expect(cancelled)
-        if outputWasEdited {
-            #expect(try Data(contentsOf: URL(fileURLWithPath: finalPath)) == edited)
-            #expect(try fixture.jobRepository.isUnverifiedDestination(URL(fileURLWithPath: finalPath)))
-        } else {
-            #expect(!fm.fileExists(atPath: finalPath))
-        }
         #expect(try !fixture.jobRepository.hasUnresolvedCopies(jobID: summary.jobID))
         #expect(try fixture.jobRepository.fetchJob(id: summary.jobID)?.status == .cancelled)
+        #expect(try RecoveryService(jobRepository: fixture.jobRepository).recoverInterruptedImports().recoveredJobs == 0)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: completedPath)) == completedBytes)
+        #expect(try Data(contentsOf: source) == original)
+        if change == .unchanged {
+            #expect(!fm.fileExists(atPath: finalPath))
+            let retry = try engine.importFiles(jobID: summary.jobID, requiresReviewedDestinations: true)
+            #expect(retry.importedFiles == 1)
+            #expect(try Data(contentsOf: finalURL) == original)
+        } else {
+            #expect(try Data(contentsOf: finalURL) == edited)
+            #expect(try fixture.jobRepository.isUnverifiedDestination(finalURL))
+        }
     }
 
     @Test("an unreviewed import can retry after losing a staging file")
@@ -3014,6 +3048,61 @@ struct MediaScannerImportTests {
         let copiedPath = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first?.finalDestinationPath)
         #expect(copiedPath != attempt.destinationPath)
         #expect(try Data(contentsOf: URL(fileURLWithPath: copiedPath)) == bytes)
+    }
+
+    @Test("recovery after a cancellation claim preserves the displaced file and requests review")
+    func recoversInterruptedCancellationClaim() throws {
+        let fixture = try Fixture()
+        let fm = FileManager.default
+        let source = fixture.mountURL.appendingPathComponent("CLIP.MOV")
+        let original = Data("camera recording".utf8)
+        let displaced = Data("another writer's recording".utf8)
+        try fixture.writeFile(source, bytes: original)
+        let jobID = "interrupted-cancellation-claim"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID))
+        let file = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        var attempt = ImportCopyAttempt(
+            id: UUID(), fileID: try #require(file.id), jobID: jobID, sourcePath: source.path,
+            destinationPath: try #require(file.plannedDestinationPath),
+            fingerprint: .compute(size: file.size, modificationDateString: file.modificationDateString,
+                                  identityHint: file.relativePath ?? file.filename)
+        )
+        let directory = attempt.destination.deletingLastPathComponent()
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        attempt.destinationDirectory = try #require(ImportCopyDirectoryIdentity(at: directory))
+        attempt.directCopyDigest = try CopyEngine.readDigest(at: source)
+        try fixture.jobRepository.updateJobStatus(id: jobID, status: .importing)
+        try fixture.jobRepository.beginCopyAttempt(attempt)
+        let staged = try CopyEngine().stageFile(
+            from: source, to: attempt.destination, expectedSize: file.size, modificationDate: nil,
+            onChunk: nil, shouldCancel: { false }
+        )
+        attempt.staged = staged
+        attempt.reservedDestination = staged.identity
+        try fixture.jobRepository.markCopyStaged(attempt)
+
+        // Another writer swaps the output just before cancellation claims the public name,
+        // then restores the matching original inode before the app restarts.
+        let saved = directory.appendingPathComponent("saved.mov")
+        try fm.moveItem(at: attempt.destination, to: saved)
+        try displaced.write(to: attempt.destination)
+        let claimed = attempt.claimedDestination
+        try fm.createDirectory(at: claimed.deletingLastPathComponent(), withIntermediateDirectories: false)
+        try fm.moveItem(at: attempt.destination, to: claimed)
+        try fm.moveItem(at: saved, to: attempt.destination)
+        #expect(try CopyEngine.publishedFileMatches(attempt))
+
+        let recovery = RecoveryService(jobRepository: fixture.jobRepository)
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
+        let recovered = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        #expect(recovered.copyStatus == .failed)
+        #expect(recovered.error?.contains(claimed.path) == true)
+        #expect(try fixture.jobRepository.needsDestinationReview(jobID: jobID))
+        #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).isEmpty)
+        #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
+        #expect(try Data(contentsOf: claimed) == displaced)
+        #expect(try Data(contentsOf: attempt.destination) == original)
     }
 
     @Test("recovery preserves an edited exclusive destination even if it owns the original inode")

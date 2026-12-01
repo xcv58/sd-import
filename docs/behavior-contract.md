@@ -200,10 +200,11 @@ IMG_0001-copy-2.JPG
 Rules:
 
 - Create destination directories before copying.
-- Copy to a `.part` file in the final destination directory.
+- When the destination supports exclusive rename, copy to a `.part` file in the final destination directory and publish it atomically.
 - Preserve source modification dates when practical.
 - Verify copied byte size before finalizing.
-- Atomically move the `.part` file to the final destination path.
+- On a destination that requires writing directly to the final filename, create the file exclusively. If the user cancels during writing or verification, remove it only after verifying its identity and the bytes written. Preserve edited or replaced files and previously completed copies.
+- If another program replaces a file during cleanup and its original name cannot be restored safely, keep the file in an SD Import Recovery folder and report its path.
 - On copy failure, remove the active `.part` file when possible.
 - Insert into the dedupe ledger only after a successful copy or confirmed matching existing destination.
 

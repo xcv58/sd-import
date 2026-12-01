@@ -16,6 +16,7 @@ public enum SDImportError: Error, Equatable, Sendable {
     case insta360RescanCopyChanged
     case insufficientDestinationSpace(path: String, requiredBytes: Int64, availableBytes: Int64)
     case copySizeMismatch(expected: Int64, actual: Int64)
+    case copyPreservedAt(URL)
     case jobNotFound(String)
     case invalidArgument(String)
     case fileSystemError(operation: String, path: String, code: Int32)
@@ -53,6 +54,8 @@ extension SDImportError: LocalizedError {
             L10n.tr("Not enough space in \(path). Need \(L10n.fileSize(required)), available \(L10n.fileSize(available)).")
         case .copySizeMismatch(let expected, let actual):
             L10n.tr("Copy verification failed: expected \(expected) bytes, found \(actual) bytes.")
+        case .copyPreservedAt(let url):
+            L10n.tr("A file was preserved during cleanup. You can find it at \(url.path).")
         case .jobNotFound(let id):
             L10n.tr("Import job not found: \(id)")
         case .invalidArgument(let message):

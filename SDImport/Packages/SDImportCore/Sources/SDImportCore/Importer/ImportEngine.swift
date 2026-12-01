@@ -747,6 +747,9 @@ public struct ImportEngine {
                     try cancelImport(currentFileID: fileID)
                 } catch SDImportError.sourceVolumeUnavailable {
                     try cancelImport(currentFileID: fileID, reason: .sourceVolumeUnavailable)
+                } catch SDImportError.copyPreservedAt(let url) {
+                    try jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
+                    throw SDImportError.copyPreservedAt(url)
                 } catch SDImportError.reviewedDestinationChanged where reviewedDestinations != nil {
                     try stopForPlanChange()
                 } catch SDImportError.reviewedSourceChanged {
@@ -898,18 +901,16 @@ public struct ImportEngine {
         guard let identity = ImportCopyDirectoryIdentity(at: directory) else {
             throw SDImportError.missingDestinationDirectory(attempt.fileID)
         }
-        let openDestination: OpenImportDestination?
+        var openDestination: OpenImportDestination?
         if let reviewedDestinations {
             guard let opened = OpenImportDestination(at: directory, identity: identity),
                   reviewedDestinations.remember(identity, at: directory) else {
                 throw SDImportError.reviewedDestinationChanged
             }
             openDestination = opened
-        } else {
-            openDestination = nil
         }
         defer { withExtendedLifetime(openDestination) {} }
-        let directoryFD = openDestination?.descriptor ?? AT_FDCWD
+        var directoryFD: Int32 { openDestination?.descriptor ?? AT_FDCWD }
         attempt.destinationDirectory = identity
         attempt.modificationDate = modificationDate
         try jobRepository.beginCopyAttempt(attempt)
@@ -944,6 +945,14 @@ public struct ImportEngine {
                     try jobRepository.markCopyStaged(attempt)
                 }
             }
+            // A direct copy exposes the final filename while writing. Keep its original
+            // directory open through verification and any cancellation cleanup.
+            if openDestination == nil {
+                guard let opened = OpenImportDestination(at: directory, identity: identity) else {
+                    throw SDImportError.missingDestinationDirectory(attempt.fileID)
+                }
+                openDestination = opened
+            }
             if attempt.directCopyDigest == nil {
                 attempt.directCopyDigest = try copyEngine.readSourceDigest(at: source)
                 try jobRepository.markCopyStaged(attempt)
@@ -957,10 +966,10 @@ public struct ImportEngine {
                     attempt.reservedDestination = identity
                     try jobRepository.markCopyStaged(attempt)
                 },
-                didInterrupt: directoryFD == AT_FDCWD ? nil : { interruptedDirectCopy = $0 }
+                didInterrupt: { interruptedDirectCopy = $0 }
             )
             attempt.reservedDestination = attempt.staged?.identity
-            if directoryFD != AT_FDCWD, !attempt.destinationIsAccessible() {
+            if !attempt.destinationIsAccessible() {
                 throw SDImportError.reviewedDestinationChanged
             }
             guard attempt.staged?.digest == attempt.directCopyDigest else {
@@ -973,14 +982,9 @@ public struct ImportEngine {
             let mayClean = directoryFD != AT_FDCWD || attempt.destinationIsAccessible()
             let reason = error as? SDImportError
             let invalidated = reason == .reviewedDestinationChanged || reason == .cancelled || reason == .sourceVolumeUnavailable
-            if mayClean, let reservation = attempt.reservedDestination,
-               reason == .reviewedSourceChanged || (directoryFD != AT_FDCWD && invalidated) {
-                if directoryFD != AT_FDCWD {
-                    try rollBackVisibleCopy(attempt, written: attempt.staged ?? interruptedDirectCopy, directoryFD: directoryFD)
-                    throw error
-                }
-                try removeOwnedCopy(at: attempt.destination, identity: reservation, directoryFD: directoryFD)
-                attempt.reservedDestination = nil
+            if attempt.reservedDestination != nil, reason == .reviewedSourceChanged || invalidated {
+                try rollBackVisibleCopy(attempt, written: attempt.staged ?? interruptedDirectCopy, directoryFD: directoryFD)
+                throw error
             }
             if mayClean, attempt.reservedDestination == nil {
                 try removeOwnedCopy(at: attempt.staging, identity: attempt.stagingIdentity, directoryFD: directoryFD)
@@ -992,21 +996,23 @@ public struct ImportEngine {
     }
 
     private func rollBackVisibleCopy(_ attempt: ImportCopyAttempt, written: StagedImportCopy?, directoryFD: Int32) throws {
-        let destination = attempt.destination
-        if let info = try CopyEngine.fileInfo(at: destination, directoryFD: directoryFD) {
-            let observed = ReviewedFileIdentity(info)
-            guard let written, written.matches(info),
-                  (try? CopyEngine.readDigest(
-                    at: destination, identity: written.identity, directoryFD: directoryFD, shouldCancel: { false }
-                  )) == written.digest,
-                  let current = try CopyEngine.fileInfo(at: destination, directoryFD: directoryFD),
-                  observed.matches(current) else {
-                try jobRepository.rejectUnverifiedCopy(attempt, needsDestinationReview: true)
-                return
-            }
-            try removeOwnedCopy(at: destination, identity: written.identity, directoryFD: directoryFD)
+        let removed: Bool
+        do {
+            removed = try CopyEngine.removeUnchangedCopy(
+                at: attempt.destination, written: written, directoryFD: directoryFD, recoveryID: attempt.id
+            )
+        } catch SDImportError.copyPreservedAt(let url) {
+            let error = SDImportError.copyPreservedAt(url)
+            try jobRepository.rejectUnverifiedCopy(attempt, needsDestinationReview: true, fileError: error.localizedDescription)
+            throw error
         }
-        try jobRepository.discardCopyAttempt(attempt)
+        if removed {
+            try jobRepository.discardCopyAttempt(attempt)
+        } else {
+            try jobRepository.rejectUnverifiedCopy(
+                attempt, needsDestinationReview: reviewedDestinations != nil || attempt.requiresDestinationReview == true
+            )
+        }
     }
 
     private func removeOwnedCopy(at url: URL, identity: ImportCopyFileIdentity?, directoryFD: Int32) throws {

@@ -669,3 +669,4 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "路徑 %@ 同時用於檔案和資料夾。請略過一個卷宗以繼續。";
 "Import order" = "匯入順序";
 "Include" = "包含";
+"A file was preserved during cleanup. You can find it at %@." = "清理時保留了一個檔案。檔案位置為 %@。";

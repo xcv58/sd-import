@@ -669,3 +669,4 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "%@ 경로가 파일과 폴더에 모두 필요합니다. 계속하려면 볼륨 하나를 건너뛰세요.";
 "Import order" = "가져오기 순서";
 "Include" = "포함";
+"A file was preserved during cleanup. You can find it at %@." = "정리 중에 파일을 보존했습니다. 파일 위치는 %@입니다.";

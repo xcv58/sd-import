@@ -669,3 +669,4 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "パス %@ がファイルとフォルダの両方に必要です。続行するには、いずれかのボリュームをスキップしてください。";
 "Import order" = "読み込み順";
 "Include" = "含める";
+"A file was preserved during cleanup. You can find it at %@." = "クリーンアップ時にファイルを保持しました。保存場所は %@ です。";

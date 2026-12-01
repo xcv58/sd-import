@@ -669,3 +669,4 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "Le chemin %@ est requis à la fois comme fichier et comme dossier. Ignorez un volume pour continuer.";
 "Import order" = "Ordre d’importation";
 "Include" = "Inclure";
+"A file was preserved during cleanup. You can find it at %@." = "Un fichier a été conservé pendant le nettoyage. Vous le trouverez à cet emplacement : %@.";

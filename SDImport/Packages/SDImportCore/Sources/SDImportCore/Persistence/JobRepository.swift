@@ -499,8 +499,14 @@ public struct JobRepository {
         }
     }
 
-    func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool) throws {
+    func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool, fileError: String? = nil) throws {
         try pool.write { db in
+            if let fileError {
+                try Self.writeFileCopyStatus(
+                    id: attempt.fileID, status: .failed, finalDestinationPath: nil, error: fileError,
+                    decision: nil, knownSource: nil, completedAt: Date(), db: db
+                )
+            }
             try db.execute(
                 sql: """
                 INSERT OR IGNORE INTO unverified_copy_paths

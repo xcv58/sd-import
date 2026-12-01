@@ -106,13 +106,10 @@ public struct CopyEngine {
 
         if !replacesExisting || !fileManager.fileExists(atPath: destinationURL.path),
            canRenameExclusively(destinationDirectory) == false {
-            let staged = try stageFile(
+            try copyDirectly(
                 from: sourceURL, to: destinationURL, expectedSize: expectedSize,
                 modificationDate: modificationDate, onChunk: onChunk, shouldCancel: shouldCancel
             )
-            guard try Self.readDigest(at: destinationURL, identity: staged.identity) == staged.digest else {
-                throw SDImportError.reviewedDestinationChanged
-            }
             return
         }
 
@@ -133,6 +130,41 @@ public struct CopyEngine {
         } catch {
             if let stageIdentity, let info = try? Self.fileInfo(at: temporaryURL), stageIdentity.matches(info) {
                 try? fileManager.removeItem(at: temporaryURL)
+            }
+            throw error
+        }
+    }
+
+    private func copyDirectly(
+        from source: URL, to destination: URL, expectedSize: Int64, modificationDate: Date?,
+        onChunk: ((Int) -> Void)?, shouldCancel: () -> Bool
+    ) throws {
+        let directory = destination.deletingLastPathComponent()
+        guard let identity = ImportCopyDirectoryIdentity(at: directory),
+              let opened = OpenImportDestination(at: directory, identity: identity) else {
+            throw SDImportError.reviewedDestinationChanged
+        }
+        defer { withExtendedLifetime(opened) {} }
+        let directoryFD = opened.descriptor
+        func isCancelled() -> Bool { Task.isCancelled || shouldCancel() }
+        var written: StagedImportCopy?
+        do {
+            let staged = try stageFile(
+                from: source, to: destination, expectedSize: expectedSize, modificationDate: modificationDate,
+                directoryFD: directoryFD, onChunk: onChunk, shouldCancel: isCancelled,
+                didInterrupt: { written = $0 }
+            )
+            written = staged
+            let digest = try Self.readDigest(
+                at: destination, identity: staged.identity, directoryFD: directoryFD, shouldCancel: isCancelled
+            )
+            if isCancelled() { throw SDImportError.cancelled }
+            guard digest == staged.digest, identity.matches(at: directory) else {
+                throw SDImportError.reviewedDestinationChanged
+            }
+        } catch {
+            if let written {
+                _ = try Self.removeUnchangedCopy(at: destination, written: written, directoryFD: directoryFD)
             }
             throw error
         }
@@ -213,6 +245,63 @@ public struct CopyEngine {
         return info
     }
 
+    static func removeUnchangedCopy(
+        at destination: URL, written: StagedImportCopy?, directoryFD: Int32, recoveryID: UUID = UUID(),
+        claim: (Int32, String, Int32, String) -> Int32 = { renameat($0, $1, $2, $3) }
+    ) throws -> Bool {
+        guard let info = try fileInfo(at: destination, directoryFD: directoryFD) else { return true }
+        guard let written, written.matches(info),
+              let file = try? openVerifiedCopy(at: destination, identity: written.identity, directoryFD: directoryFD)
+        else { return false }
+        defer { try? file.close() }
+        guard (try? readDigest(from: file, at: destination, identity: written.identity, directoryFD: directoryFD,
+                               shouldCancel: { false })) == written.digest else {
+            return try fileInfo(at: destination, directoryFD: directoryFD) == nil
+        }
+
+        // Move the current entry out of its public name before deleting anything. Another writer
+        // can replace that name at any point, including immediately after the digest check.
+        let recoveryName = ImportCopyAttempt.recoveryDirectoryName(for: recoveryID)
+        let recoveryURL = destination.deletingLastPathComponent().appendingPathComponent(recoveryName)
+        guard mkdirat(directoryFD, recoveryName, 0o700) == 0 else {
+            throw SDImportError.fileSystemError(operation: "create recovery directory", path: recoveryURL.path, code: errno)
+        }
+        defer { _ = unlinkat(directoryFD, recoveryName, AT_REMOVEDIR) } // Succeeds only when empty.
+        let recoveryFD = openat(directoryFD, recoveryName, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard recoveryFD >= 0 else {
+            throw SDImportError.fileSystemError(operation: "open recovery directory", path: recoveryURL.path, code: errno)
+        }
+        defer { close(recoveryFD) }
+        let name = destination.lastPathComponent
+        guard claim(directoryFD, name, recoveryFD, name) == 0 else {
+            let code = errno
+            if code == ENOENT { return true }
+            throw SDImportError.fileSystemError(operation: "move partial copy", path: destination.path, code: code)
+        }
+
+        // Some filesystems change file identifiers on rename. Check the claimed name against
+        // the still-open original, then hash the claimed file to detect in-place edits.
+        var held = stat()
+        if fstat(file.fileDescriptor, &held) == 0, held.st_size == written.size,
+           (try? readDigest(at: destination, identity: ImportCopyFileIdentity(held),
+                            directoryFD: recoveryFD, shouldCancel: { false })) == written.digest,
+           unlinkat(recoveryFD, name, 0) == 0 {
+            return try fileInfo(at: destination, directoryFD: directoryFD) == nil
+        }
+
+        // Put unexpected content back only if the original name is still free.
+        if renameatx_np(recoveryFD, name, directoryFD, name, UInt32(RENAME_EXCL)) == 0 {
+            return false
+        }
+        if linkat(recoveryFD, name, directoryFD, name, 0) == 0, unlinkat(recoveryFD, name, 0) == 0 {
+            return false
+        }
+        var path = [UInt8](repeating: 0, count: Int(PATH_MAX))
+        let folder = fcntl(recoveryFD, F_GETPATH, &path) == 0
+            ? URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }, as: UTF8.self)) : recoveryURL
+        throw SDImportError.copyPreservedAt(folder.appendingPathComponent(name))
+    }
+
     static func publishedFileMatches(
         _ attempt: ImportCopyAttempt,
         directoryFD: Int32 = AT_FDCWD,
@@ -284,6 +373,7 @@ public struct CopyEngine {
         shouldCancel: () -> Bool = { Task.isCancelled }
     ) throws -> Data {
         let file = try openVerifiedCopy(at: url, identity: identity, directoryFD: directoryFD)
+        defer { try? file.close() }
         return try readDigest(from: file, at: url, identity: identity, directoryFD: directoryFD,
                               shouldCancel: shouldCancel)
     }
@@ -291,6 +381,7 @@ public struct CopyEngine {
     func readSourceDigest(at url: URL) throws -> Data {
         guard let sourceDirectory else { return try Self.readDigest(at: url) }
         let file = try sourceDirectory.openFile(at: url)
+        defer { try? file.close() }
         return try Self.readDigest(from: file, at: url, identity: nil)
     }
 
@@ -302,7 +393,6 @@ public struct CopyEngine {
         from file: FileHandle, at url: URL, identity: ImportCopyFileIdentity?, directoryFD: Int32 = AT_FDCWD,
         shouldCancel: () -> Bool = { Task.isCancelled }
     ) throws -> Data {
-        defer { try? file.close() }
         var opened = stat()
         guard fstat(file.fileDescriptor, &opened) == 0 else { throw SDImportError.missingFileAttributes(url) }
         var digest = SHA256()
