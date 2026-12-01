@@ -1,7 +1,7 @@
 import Foundation
 import os
 import SDImportCommerce
-import SDImportCore
+@testable import SDImportCore
 import Testing
 
 @testable import SDImportApp
@@ -1500,6 +1500,7 @@ struct ScanBothSessionTests {
         case unmountNotificationBeforeCopy
         case unmountDuringCopy
         case unmountDuringFirstCopy
+        case unmountWithRetainedCopy
         case cancelDuringFirstCopy
         case destinationReplacedAfterPartialCopy
         case nestedDestinationReplacedAfterPartialCopy
@@ -1516,7 +1517,7 @@ struct ScanBothSessionTests {
           arguments: [CopyScenario.bothSucceed, .receiptAfterHistoryNavigation, .firstCopyChangesSecondPlan,
                       .destinationChangesInWorker, .destinationFillsInWorker,
                       .disconnectBeforeCopy, .unmountNotificationBeforeCopy, .unmountDuringCopy, .destinationReplacedAfterPartialCopy,
-                      .unmountDuringFirstCopy, .cancelDuringFirstCopy, .nestedDestinationReplacedAfterPartialCopy,
+                      .unmountDuringFirstCopy, .unmountWithRetainedCopy, .cancelDuringFirstCopy, .nestedDestinationReplacedAfterPartialCopy,
                       .sourceChangesInWorker, .sourceChangesInSameSecond, .sourceChangesWithPortableHistory, .knownSourceChangesBeforeStart,
                       .sourceMissingInWorker, .sourceFolderMissingBeforeStart, .sourceFolderMissingInWorker,
                       .firstVolumeDisconnectsBeforeSecond])
@@ -1541,6 +1542,7 @@ struct ScanBothSessionTests {
         let laterFile = internalFolder.appendingPathComponent("ZZ-Later.jpg")
         let replacesParent = scenario == .nestedDestinationReplacedAfterPartialCopy
         let stopsDuringFirstFile = scenario == .cancelDuringFirstCopy || scenario == .unmountDuringFirstCopy
+            || scenario == .unmountWithRetainedCopy
         let hasLaterFile = scenario == .unmountDuringCopy || scenario == .destinationReplacedAfterPartialCopy || replacesParent
         let testsHistoryExclusion = scenario == .sourceChangesWithPortableHistory
             || scenario == .knownSourceChangesBeforeStart || scenario == .reimportKnownFile
@@ -1629,6 +1631,12 @@ struct ScanBothSessionTests {
                     volumeID: "test-destination", displayPath: path,
                     availableBytes: available ? 10_000 : 0, totalBytes: 10_000
                 )
+            },
+            makeCopyEngine: { source in
+                if scenario == .unmountWithRetainedCopy {
+                    return CopyEngine(sourceDirectory: source, canRenameExclusively: { _ in false })
+                }
+                return CopyEngine(sourceDirectory: source)
             },
             observeCopyProgress: { progress in
                 if scenario == .firstVolumeDisconnectsBeforeSecond, progress.status == "completed" {
@@ -1802,6 +1810,16 @@ struct ScanBothSessionTests {
             try Data("different data".utf8).write(to: firstFile)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: firstFile.path)
         }
+        if scenario == .unmountWithRetainedCopy {
+            let folder = try #require(sharedDestination)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let chmod = Process()
+            chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            chmod.arguments = ["+a", "user:\(NSUserName()) deny add_subdirectory", folder.path]
+            try chmod.run()
+            chmod.waitUntilExit()
+            try #require(chmod.terminationStatus == 0)
+        }
         model.startScanBothImports()
         if scenario == .unmountNotificationBeforeCopy {
             model.invalidateScansAtUnmount(second.mountURL)
@@ -1915,6 +1933,18 @@ struct ScanBothSessionTests {
             #expect(try fm.contentsOfDirectory(atPath: folder.path) == [firstFile.lastPathComponent])
             model.returnToScanBothResults()
             #expect(model.scanBothSession?.entries[0].result?.importedFiles == 1)
+        case .unmountWithRetainedCopy:
+            let folder = try #require(sharedDestination)
+            let output = folder.appendingPathComponent(firstFile.lastPathComponent)
+            let warning = SDImportError.partialCopyMayRemain(output).localizedDescription
+            let reason = L10n.tr("Import stopped because \(second.name) disconnected.")
+            let receipt = try #require(after.entries[0].copyInterruption)
+            #expect(receipt.contains(reason))
+            #expect(receipt.contains(warning))
+            #expect(model.importFailure?.message == receipt)
+            #expect(model.statusMessage == receipt)
+            #expect(after.entries[0].result?.failedFiles == 1)
+            #expect(try Data(contentsOf: output) == Data(contentsOf: firstFile))
         case .cancelDuringFirstCopy, .unmountDuringFirstCopy:
             let folder = try #require(sharedDestination)
             let firstJobID = try #require(after.entries[0].jobID)

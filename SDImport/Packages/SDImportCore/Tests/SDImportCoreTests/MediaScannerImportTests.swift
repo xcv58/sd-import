@@ -3129,11 +3129,16 @@ struct MediaScannerImportTests {
         #expect(try Data(contentsOf: URL(fileURLWithPath: copiedPath)) == bytes)
     }
 
-    @Test("recovery preserves cancelled output before a claim and displaced files after a legacy claim",
-          arguments: [false, true])
-    func recoversInterruptedCancellationClaim(afterLegacyClaim: Bool) throws {
+    enum RecoveryCheckpoint: CaseIterable {
+        case published, recordedRollback, legacyEmptyFolder, legacyClaimedFile, legacyRemovedFile, symlinkInsteadOfFolder
+    }
+
+    @Test("recovery honors both journaled cancellation and the older recovery directory",
+          arguments: RecoveryCheckpoint.allCases)
+    func recoversInterruptedCancellationClaim(_ checkpoint: RecoveryCheckpoint) throws {
         let fixture = try Fixture()
         let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.rootURL) }
         let source = fixture.mountURL.appendingPathComponent("CLIP.MOV")
         let original = Data("camera recording".utf8)
         let displaced = Data("another writer's recording".utf8)
@@ -3159,33 +3164,67 @@ struct MediaScannerImportTests {
         )
         attempt.staged = staged
         attempt.reservedDestination = staged.identity
-        attempt.rollbackRequested = afterLegacyClaim ? nil : true
+        attempt.rollbackRequested = checkpoint == .recordedRollback ? true : nil
         try fixture.jobRepository.markCopyStaged(attempt)
 
         let claimed = attempt.claimedDestination
-        if afterLegacyClaim {
-            // Older journals have no rollback flag. A displaced file is in the recovery folder,
-            // and another writer has restored the matching original inode at its public name.
+        let recoveryFolder = claimed.deletingLastPathComponent()
+        switch checkpoint {
+        case .legacyEmptyFolder, .legacyRemovedFile:
+            // A crash on either side of claim/removal can leave this empty directory.
+            try fm.createDirectory(at: recoveryFolder, withIntermediateDirectories: false)
+            if checkpoint == .legacyRemovedFile { try fm.removeItem(at: attempt.destination) }
+        case .legacyClaimedFile:
             let saved = directory.appendingPathComponent("saved.mov")
             try fm.moveItem(at: attempt.destination, to: saved)
             try displaced.write(to: attempt.destination)
-            try fm.createDirectory(at: claimed.deletingLastPathComponent(), withIntermediateDirectories: false)
+            try fm.createDirectory(at: recoveryFolder, withIntermediateDirectories: false)
             try fm.moveItem(at: attempt.destination, to: claimed)
             try fm.moveItem(at: saved, to: attempt.destination)
+        case .symlinkInsteadOfFolder:
+            try fm.createSymbolicLink(at: recoveryFolder, withDestinationURL: fixture.mountURL)
+        case .published, .recordedRollback:
+            break
         }
-        #expect(try CopyEngine.publishedFileMatches(attempt))
+        if checkpoint != .legacyRemovedFile { #expect(try CopyEngine.publishedFileMatches(attempt)) }
 
+        let observer = CancellationJournalObserver()
+        if checkpoint == .legacyEmptyFolder { fixture.pool.add(transactionObserver: observer) }
         let recovery = RecoveryService(jobRepository: fixture.jobRepository)
         #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
+        if checkpoint == .legacyEmptyFolder {
+            #expect(observer.recoveryFolderExistedAtRollbackCommit)
+            #expect(observer.visibleBytesAtRollbackCommit == original.count)
+        }
+        #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).isEmpty)
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
         let recovered = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        let published = checkpoint == .published || checkpoint == .symlinkInsteadOfFolder
+        #expect(try fixture.dedupeRepository.contains(attempt.fingerprint) == published)
+        if published {
+            #expect(recovered.copyStatus == .copied)
+            if checkpoint == .symlinkInsteadOfFolder {
+                #expect(try fm.destinationOfSymbolicLink(atPath: recoveryFolder.path) == fixture.mountURL.path)
+                #expect(try Data(contentsOf: source) == original)
+            }
+            return
+        }
+        if checkpoint == .legacyRemovedFile {
+            #expect(!fm.fileExists(atPath: recoveryFolder.path))
+            #expect(recovered.copyStatus == .pending)
+            #expect(try fixture.importEngine.importFiles(jobID: jobID).importedFiles == 1)
+            return
+        }
         #expect(recovered.copyStatus == .failed)
-        let warning = afterLegacyClaim ? SDImportError.copyPreservedAt(claimed) : .partialCopyMayRemain(attempt.destination)
+        let warning = checkpoint == .legacyClaimedFile ? SDImportError.copyPreservedAt(claimed) : .partialCopyMayRemain(attempt.destination)
         #expect(recovered.error == warning.localizedDescription)
         #expect(try fixture.jobRepository.needsDestinationReview(jobID: jobID))
-        #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).isEmpty)
-        #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
-        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
-        if afterLegacyClaim { #expect(try Data(contentsOf: claimed) == displaced) }
+        #expect(try fixture.jobRepository.isUnverifiedDestination(attempt.destination))
+        if checkpoint == .legacyClaimedFile {
+            #expect(try Data(contentsOf: claimed) == displaced)
+        } else {
+            #expect(!fm.fileExists(atPath: recoveryFolder.path))
+        }
         #expect(try Data(contentsOf: attempt.destination) == original)
     }
 
@@ -3296,6 +3335,7 @@ struct MediaScannerImportTests {
 
 private final class CancellationJournalObserver: TransactionObserver {
     private(set) var visibleBytesAtRollbackCommit: Int?
+    private(set) var recoveryFolderExistedAtRollbackCommit = false
 
     func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool {
         eventKind.tableName == "import_copy_attempts"
@@ -3311,6 +3351,9 @@ private final class CancellationJournalObserver: TransactionObserver {
               attempt.rollbackRequested == true else { return }
         let attributes = try? FileManager.default.attributesOfItem(atPath: attempt.destinationPath)
         visibleBytesAtRollbackCommit = (attributes?[.size] as? NSNumber)?.intValue
+        recoveryFolderExistedAtRollbackCommit = FileManager.default.fileExists(
+            atPath: attempt.claimedDestination.deletingLastPathComponent().path
+        )
     }
 }
 

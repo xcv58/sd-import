@@ -50,7 +50,8 @@ struct ScanBothSession {
         var reviewNeedsAttention = false
         var confirmation: Confirmation?
         var result: ImportResult?
-        var copyInterruption: String?
+        fileprivate var renderCopyInterruption: (() -> String)?
+        var copyInterruption: String? { renderCopyInterruption?() }
 
         var summary: ScanSummary? {
             if case .complete(let summary, _, _) = state { return summary }
@@ -243,7 +244,7 @@ struct ScanBothSession {
     mutating func recordImport(_ result: ImportResult) {
         guard let index = entries.firstIndex(where: { $0.jobID == result.jobID }) else { return }
         entries[index].result = result
-        entries[index].copyInterruption = nil
+        entries[index].renderCopyInterruption = nil
         if result.failedFiles == 0 {
             entries[index].disposition = .imported
             entries[index].draft = nil
@@ -252,7 +253,7 @@ struct ScanBothSession {
     }
 
     mutating func recordInterruptedImport(
-        jobID: String, files: [JobFileRecord], message: String, includeEmptyReceipt: Bool
+        jobID: String, files: [JobFileRecord], message: String, render: (() -> String)? = nil, includeEmptyReceipt: Bool
     ) {
         guard let index = entries.firstIndex(where: { $0.jobID == jobID }) else { return }
         guard includeEmptyReceipt || files.contains(where: { $0.copyStatus == .copied || $0.copyStatus == .failed }) else {
@@ -263,7 +264,7 @@ struct ScanBothSession {
             jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
             failedFiles: totals.failedFiles, progressPath: nil
         )
-        entries[index].copyInterruption = message
+        entries[index].renderCopyInterruption = render ?? { message }
     }
 
     mutating func skipEntry(_ id: UUID) {
@@ -902,6 +903,7 @@ final class AppModel: ObservableObject {
     private let purchaseManager: PurchaseManager
     private let scanBothMountLookup: @Sendable (MountedVolume) -> MountedVolume?
     private let destinationCapacity: DestinationSpaceChecker.CapacityProvider
+    private let makeCopyEngine: @Sendable (CopySourceDirectory?) -> CopyEngine
     private let observeCopyProgress: (@Sendable (ImportProgress) -> Void)?
     private var initialOnboardingSourcePath: String
     private var applicationSupportURL: URL?
@@ -1006,11 +1008,13 @@ final class AppModel: ObservableObject {
         startsBootstrap: Bool = true,
         scanBothMountLookup: (@Sendable (MountedVolume) -> MountedVolume?)? = nil,
         destinationCapacity: @escaping DestinationSpaceChecker.CapacityProvider = DestinationSpaceChecker.fileSystemCapacity,
+        makeCopyEngine: @escaping @Sendable (CopySourceDirectory?) -> CopyEngine = { CopyEngine(sourceDirectory: $0) },
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
     ) {
         self.purchaseManager = purchaseManager
         self.scanBothMountLookup = scanBothMountLookup ?? Self.currentPromptVolume
         self.destinationCapacity = destinationCapacity
+        self.makeCopyEngine = makeCopyEngine
         self.observeCopyProgress = observeCopyProgress
         self.defaults = defaults
         self.loginItem = loginItem
@@ -2848,7 +2852,7 @@ final class AppModel: ObservableObject {
                     let engine = ImportEngine(
                         jobRepository: repositories.jobRepository,
                         dedupeRepository: repositories.dedupeRepository,
-                        copyEngine: CopyEngine(sourceDirectory: sourceDirectory),
+                        copyEngine: self.makeCopyEngine(sourceDirectory),
                         destinationSpaceChecker: DestinationSpaceChecker(capacityProvider: destinationCapacity),
                         portableReceiptsEnabled: portableImportReceiptsEnabled,
                         reviewedInsta360RescanMembers: reviewedInsta360RescanMembers,
@@ -3057,8 +3061,8 @@ final class AppModel: ObservableObject {
                 }
                 importLogger.notice("Import cancelled jobID=\(jobID, privacy: .private)")
             } catch {
-                let cleanupWarning = (error as? SDImportError)?.isCopyCleanupWarning == true
-                let snapshot = isScanBothImport || cleanupWarning
+                let cleanupWarning = (error as? SDImportError).flatMap { $0.isCopyCleanupWarning ? $0 : nil }
+                let snapshot = isScanBothImport || cleanupWarning != nil
                     ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
@@ -3066,7 +3070,7 @@ final class AppModel: ObservableObject {
                     self.currentImportReceipt = nil
                     self.importProgress = nil
                     let failedOperation = self.activeImportOperation ?? .copy
-                    let cancelledWithCleanupWarning = cleanupWarning && copySources.userCancelled
+                    let cancelledWithCleanupWarning = cleanupWarning != nil && copySources.userCancelled
                     let render: () -> String = {
                         let detail = Self.errorMessage(for: error)
                         return cancelledWithCleanupWarning
@@ -3075,14 +3079,17 @@ final class AppModel: ObservableObject {
                     }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
-                    if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
-                        self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: message)
-                    }
                     self.finishImportAttempt(
                         attemptID, event: .failed(operation: failedOperation, message: message),
-                        failureRenderer: render
+                        failureRenderer: render, cleanupWarning: cleanupWarning
                     )
+                    if let snapshot {
+                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.scanBothSession?.recordInterruptedImport(
+                            jobID: jobID, files: snapshot.files, message: self.statusMessage,
+                            render: self.statusMessageRenderer, includeEmptyReceipt: false
+                        )
+                    }
                 }
                 importLogger.error("Import failed errorType=\(String(describing: type(of: error)), privacy: .public)")
             }
@@ -3142,17 +3149,21 @@ final class AppModel: ObservableObject {
     private func finishImportAttempt(
         _ id: UUID,
         event: ImportWorkspaceEvent,
-        failureRenderer: (() -> String)? = nil
+        failureRenderer: (() -> String)? = nil,
+        cleanupWarning: SDImportError? = nil
     ) {
         guard let attempt = importAttempt, attempt.accepts(id) else { return }
         if let volume = activeCopySources?.disconnectedVolume {
             isRunningScanBothImports = false
-            let render = { Self.importDisconnectedMessage(volume) }
-            let message = render()
+            let render = {
+                let reason = Self.importDisconnectedMessage(volume)
+                guard let cleanupWarning else { return reason }
+                return reason + "\n" + Self.errorMessage(for: cleanupWarning)
+            }
             folderAccessFeedback = nil
-            statusMessage = message
+            setLocalizedStatusMessage(render)
             failedImportRetryContext = activeImportRetryContext
-            transitionImportWorkspace(.failed(operation: .copy, message: message), failureRenderer: render)
+            transitionImportWorkspace(.failed(operation: .copy, message: statusMessage), failureRenderer: render)
         } else {
             if event != .completed {
                 isRunningScanBothImports = false

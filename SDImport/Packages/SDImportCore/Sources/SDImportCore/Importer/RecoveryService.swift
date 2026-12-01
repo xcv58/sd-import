@@ -166,16 +166,10 @@ public struct RecoveryService {
               let parent = OpenImportDestination(at: directory, identity: current) else { return .unavailable }
         defer { withExtendedLifetime(parent) {} }
 
-        // The process may have stopped after moving the entry but before checking its contents.
-        if try hasClaimedDestination(attempt, directoryFD: parent.descriptor) {
-            return .preservedDuringCleanup(.copyPreservedAt(attempt.claimedDestination))
+        if let rollback = try inspectRollback(attempt, directoryFD: parent.descriptor) {
+            return rollback
         }
         let final = try CopyEngine.fileInfo(at: attempt.destination, directoryFD: parent.descriptor)
-        if attempt.rollbackRequested == true {
-            // A matching full-size file can still be a cancelled copy. Preserve it for review.
-            if final != nil { return .preservedDuringCleanup(.partialCopyMayRemain(attempt.destination)) }
-            return .retry(removedStaging: false)
-        }
         let staging = try CopyEngine.fileInfo(at: attempt.staging, directoryFD: parent.descriptor)
         if staging == nil, let final {
             if try CopyEngine.publishedFileMatches(attempt, directoryFD: parent.descriptor) {
@@ -206,17 +200,35 @@ public struct RecoveryService {
         return .retry(removedStaging: try removeOwnedStaging(attempt))
     }
 
-    private func hasClaimedDestination(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> Bool {
+    private func inspectRollback(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> CopyRecoveryDisposition? {
         let name = ImportCopyAttempt.recoveryDirectoryName(for: attempt.id)
         let recoveryFD = openat(directoryFD, name, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard recoveryFD >= 0 else {
+        if recoveryFD >= 0 {
+            defer { close(recoveryFD) }
+            if try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil {
+                return .preservedDuringCleanup(.copyPreservedAt(attempt.claimedDestination))
+            }
+            // Older versions created this folder before moving the public file. Persist that
+            // evidence before removing the folder in case recovery itself is interrupted.
+            if attempt.rollbackRequested != true {
+                var rollback = attempt
+                rollback.rollbackRequested = true
+                try jobRepository.markCopyStaged(rollback)
+            }
+            _ = unlinkat(directoryFD, name, AT_REMOVEDIR) // Only removes an empty folder.
+        } else {
             let code = errno
-            if code == ENOENT || code == ENOTDIR || code == ELOOP { return false }
-            throw SDImportError.fileSystemError(operation: "open recovery directory",
-                                                path: attempt.claimedDestination.deletingLastPathComponent().path, code: code)
+            guard code == ENOENT || code == ENOTDIR || code == ELOOP else {
+                throw SDImportError.fileSystemError(operation: "open recovery directory",
+                                                    path: attempt.claimedDestination.deletingLastPathComponent().path, code: code)
+            }
+            guard attempt.rollbackRequested == true else { return nil }
         }
-        defer { close(recoveryFD) }
-        return try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil
+
+        if try CopyEngine.fileInfo(at: attempt.destination, directoryFD: directoryFD) != nil {
+            return .preservedDuringCleanup(.partialCopyMayRemain(attempt.destination))
+        }
+        return .retry(removedStaging: false)
     }
 
     private func removeOwnedStaging(_ attempt: ImportCopyAttempt) throws -> Bool {
