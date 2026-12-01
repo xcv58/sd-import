@@ -330,6 +330,88 @@ struct MediaScannerImportTests {
         try #require(chmod.terminationStatus == 0)
     }
 
+    enum FinalizationInterruption: CaseIterable {
+        case beforeTotals, betweenReports
+    }
+
+    @Test("restart finishes a retained file's totals and both saved reports after its copy journal is gone",
+          arguments: FinalizationInterruption.allCases)
+    func finishesInterruptedRecovery(_ interruption: FinalizationInterruption) throws {
+        let fixture = try Fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.rootURL) }
+        let source = fixture.mountURL.appendingPathComponent("CLIP.MOV")
+        try fixture.writeFile(source, bytes: Data([1, 2, 3]))
+        let jobID = "recovery-finalization"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID))
+        let file = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        var attempt = ImportCopyAttempt(
+            id: UUID(), fileID: try #require(file.id), jobID: jobID, sourcePath: source.path,
+            destinationPath: try #require(file.plannedDestinationPath),
+            fingerprint: .compute(size: file.size, modificationDateString: file.modificationDateString)
+        )
+        let parent = attempt.destination.deletingLastPathComponent()
+        let folder = attempt.claimedDestination.deletingLastPathComponent()
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([4, 5]).write(to: attempt.claimedDestination)
+        attempt.destinationDirectory = try #require(ImportCopyDirectoryIdentity(at: parent))
+        attempt.rollbackRequested = true
+        try fixture.jobRepository.updateJobStatus(id: jobID, status: .importing)
+        try fixture.jobRepository.beginCopyAttempt(attempt)
+
+        let recovery = RecoveryService(jobRepository: fixture.jobRepository)
+        let md = fixture.reportsURL.appendingPathComponent(jobID + ".md")
+        let json = fixture.reportsURL.appendingPathComponent(jobID + ".json")
+        let retained = SDImportError.copyPreservedAt(attempt.claimedDestination).localizedDescription
+        func jsonWarning() throws -> String? {
+            let data = try Data(contentsOf: json)
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return (object?["files"] as? [[String: Any]])?.first?["error"] as? String
+        }
+        do {
+            try #require(chmod(folder.path, 0o600) == 0)
+            defer { _ = chmod(folder.path, 0o700) }
+            #expect(try recovery.recoverInterruptedImports().inaccessibleRecoveryFolder == folder)
+            #expect(try fixture.jobRepository.fetchJob(id: jobID)?.status == .failed)
+            #expect(try jsonWarning() == SDImportError.recoveryFolderUnavailable(folder).localizedDescription)
+        }
+
+        switch interruption {
+        case .beforeTotals:
+            try fixture.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER interrupt_totals BEFORE UPDATE OF failed_files ON jobs
+                    BEGIN SELECT RAISE(ABORT, 'interrupted before totals'); END
+                    """)
+            }
+            #expect(throws: DatabaseError.self) { try recovery.recoverInterruptedImports() }
+            try fixture.pool.write { try $0.execute(sql: "DROP TRIGGER interrupt_totals") }
+            #expect(try fixture.jobRepository.fetchJob(id: jobID)?.failedFiles == 0)
+        case .betweenReports:
+            // Allow the JSON replacement but make the Markdown replacement fail.
+            try fm.removeItem(at: md)
+            try fm.createDirectory(at: md, withIntermediateDirectories: false)
+            #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
+            #expect(try fixture.jobRepository.fetchJob(id: jobID)?.failedFiles == 1)
+            #expect(try jsonWarning() == retained)
+            #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
+            try fm.removeItem(at: md)
+        }
+
+        #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).isEmpty)
+        #expect(try fixture.jobRepository.fetchJobFiles(jobID: jobID).first?.error == retained)
+        let restarted = JobRepository(pool: try DatabasePool(path: fixture.pool.path))
+        #expect(try restarted.interruptedImportJobs().map(\.id) == [jobID])
+        _ = try RecoveryService(jobRepository: restarted).recoverInterruptedImports()
+        #expect(try restarted.interruptedImportJobs().isEmpty)
+        #expect(try restarted.fetchJob(id: jobID)?.failedFiles == 1)
+        #expect(try jsonWarning() == retained)
+        let markdown = try String(contentsOf: md, encoding: .utf8)
+        #expect(markdown.contains(retained))
+        #expect(markdown.contains("- failed: `1`"))
+        #expect(try Data(contentsOf: attempt.claimedDestination) == Data([4, 5]))
+    }
+
     enum MarkerRestriction: CaseIterable {
         case none, creationDenied, deletionDenied
     }
@@ -3523,6 +3605,18 @@ struct MediaScannerImportTests {
     @Test("recovery honors both journaled cancellation and the older recovery directory",
           arguments: RecoveryCheckpoint.allCases)
     func recoversInterruptedCancellationClaim(_ checkpoint: RecoveryCheckpoint) throws {
+        try checkInterruptedCancellationClaim(checkpoint)
+    }
+
+    @Test("denied access blocks a rescan even when the journal has no cancellation flag",
+          arguments: [RecoveryCheckpoint.legacyEmptyFolder, .legacyClaimedFile, .legacyWithoutDirectoryIdentity, .published])
+    func blocksRescanWithUnflaggedJournal(_ checkpoint: RecoveryCheckpoint) throws {
+        try checkInterruptedCancellationClaim(checkpoint, denyDestinationAncestor: true)
+    }
+
+    private func checkInterruptedCancellationClaim(
+        _ checkpoint: RecoveryCheckpoint, denyDestinationAncestor: Bool = false
+    ) throws {
         let fixture = try Fixture()
         let fm = FileManager.default
         defer { try? fm.removeItem(at: fixture.rootURL) }
@@ -3592,7 +3686,7 @@ struct MediaScannerImportTests {
         case .inaccessibleClaimedFile, .inaccessibleRemovedFile: recoveryFolder
         case .inaccessibleParentOfClaimedFile: directory
         case .inaccessibleAncestorOfClaimedFile: directory.deletingLastPathComponent()
-        default: nil
+        default: denyDestinationAncestor ? directory.deletingLastPathComponent() : nil
         }
         if let restrictedFolder {
             let rescanID = "rescan-after-restoring-access"

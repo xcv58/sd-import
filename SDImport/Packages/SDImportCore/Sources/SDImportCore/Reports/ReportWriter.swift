@@ -37,13 +37,14 @@ public struct ReportWriter {
         return ReportPaths(jsonURL: jsonURL, markdownURL: markdownURL)
     }
 
-    func rewriteIfPossible(jobID: String, jobRepository: JobRepository) {
+    @discardableResult
+    func rewriteIfPossible(jobID: String, jobRepository: JobRepository) -> Bool {
         guard
             let job = try? jobRepository.fetchJob(id: jobID),
             let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath,
             let files = try? jobRepository.fetchJobFiles(jobID: jobID)
         else {
-            return
+            return false
         }
 
         let summary = ScanSummary(
@@ -59,7 +60,7 @@ public struct ReportWriter {
             conflictFiles: job.conflictFiles
         )
         let baseURL = URL(fileURLWithPath: reportPath, isDirectory: false).deletingPathExtension()
-        _ = try? writeReport(summary: summary, files: files, baseURL: baseURL)
+        return (try? writeReport(summary: summary, files: files, baseURL: baseURL)) != nil
     }
 
     private func markdown(summary: ScanSummary, files: [JobFileRecord]) -> String {

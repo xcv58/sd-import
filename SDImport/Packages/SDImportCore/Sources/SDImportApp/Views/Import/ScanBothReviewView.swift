@@ -321,6 +321,10 @@ struct ScanBothReviewView: View {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("import.scan-both.review-error")
             }
+            if model.blockedRescanFolder != nil {
+                Button(L10n.tr("Allow Access")) { model.allowRescanFolderAccess() }
+                    .disabled(isBusy)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     footerSummary

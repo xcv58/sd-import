@@ -483,8 +483,9 @@ private enum ImportRetryContext {
 
 private struct RescanContext: Sendable {
     let jobID: String
-    let access: [SecurityScopedResourceAccess]
+    var access: [SecurityScopedResourceAccess]
     var preparation: Insta360RescanRecovery.Preparation? = nil
+    var blockedFolder: URL?
 }
 
 private struct SourceDeviceEjectionError: LocalizedError {
@@ -716,6 +717,7 @@ final class AppModel: ObservableObject {
     }
     private var insta360RescanRecovery: Insta360RescanRecovery?
     private var rescanContext: RescanContext?
+    var blockedRescanFolder: URL? { rescanContext?.blockedFolder }
     var hasInsta360RescanLensesToCopy: Bool {
         guard let insta360RescanRecovery else { return false }
         return previewRows.contains { row in
@@ -2051,6 +2053,9 @@ final class AppModel: ObservableObject {
                 }
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
+                    if case SDImportError.recoveryFolderUnavailable(let folder) = error {
+                        self.rescanContext?.blockedFolder = folder
+                    }
                     if let recovering, let snapshot {
                         self.updateHistoryAfterInterruption(jobID: recovering.jobID, jobs: snapshot.jobs, files: snapshot.files)
                     }
@@ -3154,6 +3159,7 @@ final class AppModel: ObservableObject {
         retryContext: ImportRetryContext? = nil
     ) -> UUID {
         let attempt = ImportWorkspaceAttempt(operation: operation)
+        rescanContext?.blockedFolder = nil
         activeImportRetryContext = retryContext
         failedImportRetryContext = nil
         importAttempt = attempt
@@ -3220,6 +3226,7 @@ final class AppModel: ObservableObject {
 
     func recoverImportWorkspace() {
         guard importAttempt == nil else { return }
+        rescanContext?.blockedFolder = nil
         failedImportRetryContext = nil
         let hasReview = currentSummary != nil || isShowingScanBothResults
         transitionImportWorkspace(.recover(hasScannedJob: hasReview))
@@ -4818,6 +4825,31 @@ final class AppModel: ObservableObject {
         startScan(at: chosenPath, databaseURL: databaseURL, recovering: recovering)
     }
 
+    private static func chooseRescanFolderAccess(_ folder: URL) -> SecurityScopedResourceAccess? {
+        FilePanelPresenter.chooseDirectoryURL(
+            title: L10n.tr("Allow Access to \(folder.lastPathComponent)"),
+            initialPath: folder.path,
+            prompt: L10n.tr("Allow Access")
+        ).map { SecurityScopedResourceAccess(url: $0) }
+    }
+
+    func allowRescanFolderAccess(
+        chooseFolder: @MainActor (URL) -> SecurityScopedResourceAccess? = AppModel.chooseRescanFolderAccess
+    ) {
+        guard !isWorking, !isEjectingSource, let databaseURL,
+              var context = rescanContext, let folder = context.blockedFolder,
+              let grant = chooseFolder(folder) else { return }
+        guard Self.isSameOrDescendant(folder, of: grant.url),
+              grant.isActive || AppDistribution.current != .macAppStore else {
+            showFolderAccessError { L10n.tr("Choose \(folder.path) to restore access.") }
+            return
+        }
+        context.access.removeAll { $0.url.standardizedFileURL == grant.url.standardizedFileURL }
+        context.access.append(grant)
+        folderAccessFeedback = nil
+        startScan(at: cardPath, databaseURL: databaseURL, recovering: context)
+    }
+
     private func prepareRescan(_ jobID: String, sourcePath: String) -> RescanContext? {
         let belongsToSession = scanBothSession?.entry(for: jobID) != nil
         // The check below matches live grants to destination folders across rescans.
@@ -4881,13 +4913,8 @@ final class AppModel: ObservableObject {
 
         for (suggested, folders) in missingFolders.sorted(by: { $0.key.path < $1.key.path }) {
             guard !folders.allSatisfy(canVerifyCopies(in:)) else { continue }
-            guard let url = FilePanelPresenter.chooseDirectoryURL(
-                title: L10n.tr("Allow Access to \(suggested.lastPathComponent)"),
-                initialPath: suggested.path,
-                prompt: L10n.tr("Allow Access")
-            ) else { return nil }
-            let grant = SecurityScopedResourceAccess(url: url)
-            guard grant.isActive, folders.allSatisfy({ Self.isSameOrDescendant($0, of: url) }) else {
+            guard let grant = Self.chooseRescanFolderAccess(suggested) else { return nil }
+            guard grant.isActive, folders.allSatisfy({ Self.isSameOrDescendant($0, of: grant.url) }) else {
                 let destination = suggested.path
                 showFolderAccessError { L10n.tr("Choose \(destination) to restore access.") }
                 return nil

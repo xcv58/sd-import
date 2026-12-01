@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 public enum SchemaMigrator {
-    public static let currentUserVersion: Int32 = 10
+    public static let currentUserVersion: Int32 = 11
     public static let initialMigrationIdentifier = "v1_initial_schema"
     public static let identityScopedFingerprintMigrationIdentifier = "v2_identity_scoped_fingerprints"
     public static let knownFileSourceMigrationIdentifier = "v3_known_file_source"
@@ -14,6 +14,7 @@ public enum SchemaMigrator {
     private static let copyAttemptStateMigrationIdentifier = "v8_copy_attempt_state"
     private static let rescanOriginMigrationIdentifier = "v9_rescan_origin"
     private static let importHistoryActionsMigrationIdentifier = "v10_import_history_actions"
+    private static let recoveryFinalizationMigrationIdentifier = "v11_recovery_finalization"
 
     public static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -159,6 +160,26 @@ public enum SchemaMigrator {
                 CREATE INDEX idx_items_first_job ON items(first_job_id);
                 ALTER TABLE job_files ADD COLUMN reimport_requested BOOLEAN NOT NULL DEFAULT 0;
                 """)
+            try db.execute(sql: "PRAGMA user_version = 10")
+        }
+
+        migrator.registerMigration(recoveryFinalizationMigrationIdentifier) { db in
+            try db.execute(sql: "ALTER TABLE jobs ADD COLUMN recovery_finalization TEXT")
+            // Earlier builds could remove the last journal before updating a failed job's
+            // totals or reports. Limit the upgrade to jobs with retained-file evidence.
+            let candidates = try Row.fetchAll(db, sql: """
+                SELECT DISTINCT j.job_id, f.dest_path FROM jobs j JOIN job_files f ON f.job_id = j.job_id
+                WHERE j.status = 'FAILED' AND j.needs_destination_review = 1
+                  AND f.copy_status = 'FAILED' AND f.dest_path IS NOT NULL
+                """)
+            for candidate in candidates {
+                let path: String = candidate["dest_path"]
+                let jobID: String = candidate["job_id"]
+                try db.execute(sql: """
+                    UPDATE jobs SET recovery_finalization = 'totals'
+                    WHERE job_id = ? AND EXISTS (SELECT 1 FROM unverified_copy_paths WHERE key = ?)
+                    """, arguments: [jobID, ConflictResolver.destinationKey(URL(fileURLWithPath: path))])
+            }
             try db.execute(sql: "PRAGMA user_version = \(Self.currentUserVersion)")
         }
 

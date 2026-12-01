@@ -10,6 +10,87 @@ struct HistoryRescanTests {
     @Test("a blocked History rescan refreshes its file warnings and respects the current selection",
           arguments: [false, true])
     func blockedRescanUpdatesHistory(changeSelection: Bool) async throws {
+        try await withBlockedRescan(deniedFileCount: 1) { model, jobs, jobID, otherID, folders in
+            if changeSelection {
+                model.refreshHistory()
+                model.openImportInHistory(jobID: otherID)
+            }
+            try await wait { !model.isWorking && !model.isHistoryLoading && !model.isHistoryDetailLoading }
+            model.selectPanel(.history)
+
+            let warning = SDImportError.recoveryFolderUnavailable(folders[0])
+            #expect(model.statusMessage.contains(folders[0].path))
+            let stored = try jobs.fetchJobFiles(jobID: jobID)
+            #expect(stored.count == 2)
+            #expect(stored.first?.error == warning.localizedDescription)
+            let selectedID = changeSelection ? otherID : jobID
+            #expect(model.selectedJobID == selectedID)
+            #expect(model.selectedJobFiles == (try jobs.fetchJobFiles(jobID: selectedID)))
+        }
+    }
+
+    @Test("Allow Access retries interrupted photos and movies without changing the default destination")
+    func grantsRecoveryFolderAccess() async throws {
+        try await withBlockedRescan(deniedFileCount: 2) { model, jobs, jobID, _, folders in
+            try await wait { !model.isWorking }
+            let defaults = model.importDefaults
+            let first = folders[0]
+            let second = folders[1]
+            try #require(model.blockedRescanFolder == first)
+            let initialJobs = Set(try jobs.listJobs().map(\.id))
+
+            model.allowRescanFolderAccess { _ in nil }
+            #expect(model.blockedRescanFolder == first)
+            model.allowRescanFolderAccess { _ in SecurityScopedResourceAccess(url: second) }
+            #expect(model.folderAccessFeedback?.text.contains(first.path) == true)
+            #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs)
+
+            // Re-selecting a folder does not override its POSIX permissions.
+            model.allowRescanFolderAccess { SecurityScopedResourceAccess(url: $0) }
+            try await wait { !model.isWorking }
+            #expect(model.blockedRescanFolder == first)
+            #expect(model.statusMessage.contains(first.path))
+            #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs)
+
+            weak var firstGrant: SecurityScopedResourceAccess?
+            model.allowRescanFolderAccess { folder in
+                #expect(folder == first)
+                let grant = SecurityScopedResourceAccess(
+                    url: folder.deletingLastPathComponent(),
+                    startAccess: { _ in chmod(folder.path, 0o700) == 0 },
+                    stopAccess: { _ in }
+                )
+                firstGrant = grant
+                return grant
+            }
+            try await wait { !model.isWorking }
+            try #require(model.blockedRescanFolder == second)
+            #expect(firstGrant != nil)
+            #expect(try jobs.copyAttempts(jobID: jobID).count == 1)
+
+            model.allowRescanFolderAccess { folder in
+                SecurityScopedResourceAccess(
+                    url: folder, startAccess: { _ in chmod(folder.path, 0o700) == 0 }, stopAccess: { _ in }
+                )
+            }
+            try await wait { !model.isWorking }
+            #expect(model.blockedRescanFolder == nil)
+            let fresh = try #require(model.currentSummary)
+            #expect(fresh.jobID != jobID)
+            #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs.union([fresh.jobID]))
+            #expect(fresh.scannedFiles == 2)
+            #expect(try jobs.copyAttempts(jobID: jobID).isEmpty)
+            #expect(model.importDefaults == defaults)
+            #expect(firstGrant != nil)
+            model.importAnotherCard()
+            try await wait { firstGrant == nil }
+        }
+    }
+
+    private func withBlockedRescan(
+        deniedFileCount: Int,
+        perform: (AppModel, JobRepository, String, String, [URL]) async throws -> Void
+    ) async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let state = root.appendingPathComponent("State", isDirectory: true)
@@ -17,7 +98,7 @@ struct HistoryRescanTests {
         let destination = root.appendingPathComponent("Destination", isDirectory: true)
         try fm.createDirectory(at: source, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        for name in ["A.mov", "B.mov"] {
+        for name in ["A.jpg", "B.mov"] {
             try Data(name.utf8).write(to: source.appendingPathComponent(name))
         }
 
@@ -43,44 +124,33 @@ struct HistoryRescanTests {
             try jobs.updateJobStatus(id: id, status: id == jobID ? .importing : .failed)
         }
 
-        let file = try #require(jobs.fetchJobFiles(jobID: jobID).first)
-        var attempt = ImportCopyAttempt(
-            id: UUID(), fileID: try #require(file.id), jobID: jobID, sourcePath: file.sourcePath,
-            destinationPath: try #require(file.plannedDestinationPath),
-            fingerprint: .compute(size: file.size, modificationDateString: file.modificationDateString)
-        )
-        let recoveryFolder = attempt.claimedDestination.deletingLastPathComponent()
-        try fm.createDirectory(at: recoveryFolder, withIntermediateDirectories: true)
-        attempt.destinationDirectory = ImportCopyDirectoryIdentity(at: attempt.destination.deletingLastPathComponent())
-        try #require(attempt.destinationDirectory != nil)
-        attempt.rollbackRequested = true
-        try jobs.beginCopyAttempt(attempt)
-        try Data("retained".utf8).write(to: attempt.claimedDestination)
-        try #require(chmod(recoveryFolder.path, 0) == 0)
-        defer { _ = chmod(recoveryFolder.path, 0o700) }
-
+        var folders: [URL] = []
+        defer { for folder in folders { _ = chmod(folder.path, 0o700) } }
+        let rows = try jobs.fetchJobFiles(jobID: jobID)
+        for file in rows.prefix(deniedFileCount) {
+            var attempt = ImportCopyAttempt(
+                id: UUID(), fileID: try #require(file.id), jobID: jobID, sourcePath: file.sourcePath,
+                destinationPath: try #require(file.plannedDestinationPath),
+                fingerprint: .compute(size: file.size, modificationDateString: file.modificationDateString)
+            )
+            let recoveryFolder = attempt.claimedDestination.deletingLastPathComponent()
+            try fm.createDirectory(at: recoveryFolder, withIntermediateDirectories: true)
+            attempt.destinationDirectory = ImportCopyDirectoryIdentity(at: attempt.destination.deletingLastPathComponent())
+            try #require(attempt.destinationDirectory != nil)
+            attempt.rollbackRequested = true
+            try jobs.beginCopyAttempt(attempt)
+            try Data("retained".utf8).write(to: attempt.claimedDestination)
+            try #require(chmod(recoveryFolder.path, 0) == 0)
+            folders.append(recoveryFolder)
+        }
         model.jobs = try jobs.listImportHistoryJobs()
         model.openImportInHistory(jobID: jobID)
         try await wait { !model.isHistoryDetailLoading }
-        try #require(model.selectedJobFiles.map(\.filename) == ["A.mov", "B.mov"])
+        try #require(Set(model.selectedJobFiles.map(\.filename)) == ["A.jpg", "B.mov"])
         try #require(model.selectedJobFiles.allSatisfy { $0.error == nil })
         model.rescanSource(startingAt: source.path, recoveringJobID: jobID) { _ in source }
         try #require(model.isWorking)
-        if changeSelection {
-            model.refreshHistory()
-            model.openImportInHistory(jobID: otherID)
-        }
-        try await wait { !model.isWorking && !model.isHistoryLoading && !model.isHistoryDetailLoading }
-        model.selectPanel(.history)
-
-        let warning = SDImportError.recoveryFolderUnavailable(recoveryFolder)
-        #expect(model.statusMessage.contains(recoveryFolder.path))
-        let stored = try jobs.fetchJobFiles(jobID: jobID)
-        #expect(stored.count == 2)
-        #expect(stored.first { $0.id == file.id }?.error == warning.localizedDescription)
-        let selectedID = changeSelection ? otherID : jobID
-        #expect(model.selectedJobID == selectedID)
-        #expect(model.selectedJobFiles == (try jobs.fetchJobFiles(jobID: selectedID)))
+        try await perform(model, jobs, jobID, otherID, folders)
     }
 
     private func wait(until condition: () -> Bool) async throws {

@@ -62,6 +62,14 @@ public struct JobRepository {
     }
 
     public func fetchJob(id: String) throws -> ImportJob? {
+        try fetchJobForRecovery(id: id)?.job
+    }
+
+    enum RecoveryFinalization: String {
+        case totals, reports
+    }
+
+    func fetchJobForRecovery(id: String) throws -> (job: ImportJob, finalization: RecoveryFinalization?)? {
         try pool.read { db in
             guard let row = try Row.fetchOne(
                 db,
@@ -70,7 +78,8 @@ public struct JobRepository {
             ) else {
                 return nil
             }
-            return try decodeJob(row)
+            let phase: String? = row["recovery_finalization"]
+            return (try decodeJob(row), phase.flatMap(RecoveryFinalization.init(rawValue:)))
         }
     }
 
@@ -125,7 +134,7 @@ public struct JobRepository {
                 db,
                 sql: """
                 SELECT * FROM jobs
-                WHERE status = ? OR EXISTS (
+                WHERE status = ? OR recovery_finalization IS NOT NULL OR EXISTS (
                     SELECT 1 FROM import_copy_attempts AS attempt
                     JOIN job_files AS file ON file.id = attempt.file_id
                     WHERE file.job_id = jobs.job_id
@@ -334,7 +343,13 @@ public struct JobRepository {
                     conflict_files = ?,
                     status = ?,
                     completed_at = ?,
-                    needs_destination_review = COALESCE(?, needs_destination_review)
+                    needs_destination_review = COALESCE(?, needs_destination_review),
+                    recovery_finalization = CASE
+                        WHEN recovery_finalization = 'totals' THEN CASE
+                            WHEN summary_json_path IS NOT NULL OR summary_markdown_path IS NOT NULL THEN 'reports'
+                        END
+                        ELSE recovery_finalization
+                    END
                 WHERE job_id = ?
                 """,
                 arguments: [
@@ -351,6 +366,19 @@ public struct JobRepository {
                     jobID
                 ]
             )
+        }
+    }
+
+    func beginRecoveryFinalization(jobID: String) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE jobs SET recovery_finalization = 'totals' WHERE job_id = ?", arguments: [jobID])
+        }
+    }
+
+    func finishRecoveryReports(jobID: String) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE jobs SET recovery_finalization = NULL WHERE job_id = ? AND recovery_finalization = 'reports'",
+                           arguments: [jobID])
         }
     }
 

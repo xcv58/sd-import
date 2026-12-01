@@ -131,4 +131,48 @@ struct SchemaMigratorTests {
         #expect(try Data(contentsOf: destination) == existingBytes)
     }
 
+    @Test("repairs older retained-file totals while preserving unrelated failed jobs")
+    func upgradesInterruptedFinalization() throws {
+        let fm = FileManager.default
+        let directory = try temporaryDirectory()
+        defer { try? fm.removeItem(at: directory) }
+        let pool = try DatabasePool(path: directory.appendingPathComponent("state.sqlite").path)
+        try SchemaMigrator.makeMigrator().migrate(pool, upTo: "v10_import_history_actions")
+        let report = directory.appendingPathComponent("stopped.md")
+        let retained = directory.appendingPathComponent("retained.mov")
+        try "stale report".write(to: report, atomically: true, encoding: .utf8)
+        try pool.write { db in
+            for id in ["stopped", "unrelated"] {
+                try db.execute(sql: """
+                    INSERT INTO jobs (job_id, created_at, completed_at, mount_path, location, photos_root, videos_root,
+                                      status, failed_files, needs_destination_review, summary_markdown_path)
+                    VALUES (?, '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '/card', 'Test', '/photos', '/videos',
+                            'FAILED', 1, 1, ?)
+                    """, arguments: [id, id == "stopped" ? report.path : nil])
+                for file in ["one", "two"] {
+                    let destination = id == "stopped" && file == "one" ? retained.path : directory.appendingPathComponent(id + file).path
+                    try db.execute(sql: """
+                        INSERT INTO job_files (job_id, src_path, filename, ext, size, mtime, media_type, decision,
+                                               copy_status, error, dest_path)
+                        VALUES (?, ?, ?, '.mov', 3, '2026-01-01T00:00:00', 'video', 'NEW', 'FAILED', ?, ?)
+                        """, arguments: [id, "/card/" + file + ".mov", file + ".mov", "Inspect " + destination, destination])
+                }
+            }
+            try db.execute(sql: "INSERT INTO unverified_copy_paths VALUES (?)",
+                           arguments: [ConflictResolver.destinationKey(retained)])
+        }
+
+        try SchemaMigrator.migrate(pool)
+        let repository = JobRepository(pool: pool)
+        #expect(try repository.interruptedImportJobs().map(\.id) == ["stopped"])
+        let original = try #require(try repository.fetchJob(id: "stopped"))
+        _ = try RecoveryService(jobRepository: repository).recoverInterruptedImports()
+        let recovered = try #require(try repository.fetchJob(id: "stopped"))
+        #expect(recovered.failedFiles == 2)
+        #expect(recovered.completedAt == original.completedAt)
+        #expect(try String(contentsOf: report, encoding: .utf8).contains(retained.path))
+        #expect(try repository.fetchJob(id: "unrelated")?.failedFiles == 1)
+        #expect(try repository.interruptedImportJobs().isEmpty)
+    }
+
 }

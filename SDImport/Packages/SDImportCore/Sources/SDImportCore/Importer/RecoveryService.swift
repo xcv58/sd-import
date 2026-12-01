@@ -85,11 +85,16 @@ public struct RecoveryService {
 
     func recoverJobWhileLocked(jobID: String, attemptIDs: Set<UUID>? = nil) throws -> JobRecovery {
         var outcome = JobRecovery()
-        guard let job = try jobRepository.fetchJob(id: jobID) else { return outcome }
+        guard let (job, finalization) = try jobRepository.fetchJobForRecovery(id: jobID) else { return outcome }
         let allAttempts = try jobRepository.copyAttempts(jobID: jobID)
         let attempts = attemptIDs.map { ids in allAttempts.filter { ids.contains($0.id) } } ?? allAttempts
-        guard !attempts.isEmpty || (attemptIDs == nil && job.status == .importing) else { return outcome }
-        outcome.recovered = job.status == .importing || attempts.contains { $0.localCopyCommitted != true }
+        outcome.recovered = (job.status == .importing && (attemptIDs == nil || !attempts.isEmpty))
+            || attempts.contains { $0.localCopyCommitted != true }
+            || (finalization == .totals && attemptIDs == nil)
+        if outcome.recovered, finalization != .totals {
+            // The last copy journal may disappear before totals or either report are saved.
+            try jobRepository.beginRecoveryFinalization(jobID: jobID)
+        }
 
         for stored in attempts {
             let attempt = try jobRepository.recoverCopyRollback(stored)
@@ -139,7 +144,10 @@ public struct RecoveryService {
             }
         }
 
-        guard outcome.recovered else { return outcome }
+        guard outcome.recovered else {
+            if finalization == .reports { rewriteRecoveryReports(for: job) }
+            return outcome
+        }
         try jobRepository.resetPendingFilesAfterInterruption(jobID: jobID)
         let files = try jobRepository.fetchJobFiles(jobID: jobID)
         let hasOtherPendingCopies = attemptIDs.map { ids in
@@ -151,11 +159,20 @@ public struct RecoveryService {
             && files.contains { $0.copyStatus == .copied }
             && !files.contains(where: \.isPendingImport)
         try jobRepository.refreshImportTotals(
-            jobID: jobID, finalStatus: fullyCopied ? .imported : .failed, completedAt: Date(),
+            jobID: jobID, finalStatus: fullyCopied ? .imported : .failed,
+            completedAt: attempts.isEmpty && job.status != .importing ? job.completedAt ?? Date() : Date(),
             needsDestinationReview: fullyCopied ? false : (outcome.needsReview ? true : nil)
         )
-        ReportWriter(fileManager: fileManager).rewriteIfPossible(jobID: jobID, jobRepository: jobRepository)
+        rewriteRecoveryReports(for: job)
         return outcome
+    }
+
+    private func rewriteRecoveryReports(for job: ImportJob) {
+        guard job.summaryMarkdownPath != nil || job.summaryJSONPath != nil,
+              ReportWriter(fileManager: fileManager).rewriteIfPossible(jobID: job.id, jobRepository: jobRepository)
+        else { return }
+        // An unacknowledged write can safely be repeated without blocking another job.
+        try? jobRepository.finishRecoveryReports(jobID: job.id)
     }
 
     private func replayPortableReceipt(_ attempt: ImportCopyAttempt) -> Bool {
@@ -181,21 +198,23 @@ public struct RecoveryService {
     }
 
     private func inspectInterruptedCopy(_ attempt: ImportCopyAttempt) throws -> CopyRecoveryDisposition {
+        let directory = attempt.destination.deletingLastPathComponent()
         // A legacy journal without a parent identity can report a visible name, but cannot
         // establish ownership or safely open, rename or remove the entry.
         guard let recorded = attempt.destinationDirectory else {
-            if try CopyEngine.fileInfo(at: attempt.destination) != nil {
-                return .requiresFileReview(.unconfirmedCopyAt(attempt.destination))
+            do {
+                if try CopyEngine.fileInfo(at: attempt.destination) != nil {
+                    return .requiresFileReview(.unconfirmedCopyAt(attempt.destination))
+                }
+                return .unverifiedDestination(removedStaging: false)
+            } catch {
+                return unavailableDirectory(directory)
             }
-            return .unverifiedDestination(removedStaging: false)
         }
-        let directory = attempt.destination.deletingLastPathComponent()
-        guard let current = ImportCopyDirectoryIdentity(at: directory), recorded.matches(current),
-              let parent = OpenImportDestination(at: directory, identity: current) else {
-            if attempt.rollbackRequested == true, let denied = inaccessibleDirectory(enclosing: directory) {
-                return .inaccessibleRecoveryFolder(denied)
-            }
-            return .unavailable
+        guard let current = ImportCopyDirectoryIdentity(at: directory) else { return unavailableDirectory(directory) }
+        guard recorded.matches(current) else { return .unavailable }
+        guard let parent = OpenImportDestination(at: directory, identity: current) else {
+            return unavailableDirectory(directory)
         }
         defer { withExtendedLifetime(parent) {} }
 
@@ -238,15 +257,15 @@ public struct RecoveryService {
 
     /// A denied ancestor also makes every directory below it look inaccessible.
     /// Walk up to the directory whose search permission the user needs to restore.
-    private func inaccessibleDirectory(enclosing directory: URL) -> URL? {
+    private func unavailableDirectory(_ directory: URL) -> CopyRecoveryDisposition {
         var candidate = directory
-        var denied: URL?
+        var disposition = CopyRecoveryDisposition.unavailable
         while access(candidate.path, X_OK) == -1, errno == EACCES || errno == EPERM {
-            denied = candidate
+            disposition = .inaccessibleRecoveryFolder(candidate)
             guard candidate.path != "/" else { break }
             candidate.deleteLastPathComponent()
         }
-        return denied
+        return disposition
     }
 
     private func inspectRollback(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> CopyRecoveryDisposition? {

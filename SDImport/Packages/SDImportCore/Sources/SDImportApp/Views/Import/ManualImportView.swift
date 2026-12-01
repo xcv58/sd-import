@@ -192,7 +192,12 @@ struct ManualImportView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 10) {
-                        if let summary = model.currentSummary, model.needsRescan(summary.jobID) {
+                        if model.blockedRescanFolder != nil {
+                            Button(L10n.tr("Allow Access")) { model.allowRescanFolderAccess() }
+                                .buttonStyle(.borderedProminent)
+                            Button(L10n.tr("Retry")) { model.retryFailedImportOperation() }
+                                .buttonStyle(.bordered)
+                        } else if let summary = model.currentSummary, model.needsRescan(summary.jobID) {
                             Button(L10n.tr("Rescan Source")) {
                                 model.rescanSource(startingAt: summary.mountPath, recoveringJobID: summary.jobID)
                             }
