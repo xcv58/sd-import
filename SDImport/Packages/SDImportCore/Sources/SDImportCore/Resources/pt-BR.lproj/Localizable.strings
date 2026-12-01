@@ -672,6 +672,6 @@
 "A file was preserved during cleanup. You can find it at %@." = "Um arquivo foi preservado durante a limpeza. Você pode encontrá-lo em %@.";
 "A partial file may remain at %@." = "Um arquivo incompleto pode ter ficado em %@.";
 "The import stopped before this file was confirmed. Review the file at %@." = "A importação parou antes da confirmação deste arquivo. Verifique o arquivo em %@.";
-"Cleanup could not inspect the recovery folder at %@. Restore access and try again." = "Não foi possível verificar a pasta de recuperação em %@ durante a limpeza. Restaure o acesso e tente novamente.";
+"Cleanup could not access the folder at %@. Restore access and try again." = "Não foi possível acessar a pasta em %@ durante a limpeza. Restaure o acesso e tente novamente.";
 "Copy cleanup finished. SD Import will retry updating History." = "A limpeza da cópia foi concluída. O SD Import tentará atualizar o histórico novamente.";
 "Import cancelled. %@" = "Importação cancelada. %@";

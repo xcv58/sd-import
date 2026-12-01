@@ -39,9 +39,9 @@ may ask for access to the original destination when completing an interrupted
 Insta360 recording. **Cancel** keeps your current review. **Continue Without
 Access** starts a new scan and may include files that were already copied.
 
-If `Rescan Source` reports an inaccessible recovery folder, restore access
-to the folder named in the message and try again. The same path appears in
-the saved report.
+If `Rescan Source` stops because SD Import cannot reach a folder, restore access
+to the folder named in the message and try again. You can find the same path
+in the file’s History entry and the saved report.
 
 Select the original source folder on the card or Mac when choosing a folder to
 scan. Source paths through user-created symbolic links are rejected.

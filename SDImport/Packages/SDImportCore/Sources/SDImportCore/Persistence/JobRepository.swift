@@ -490,8 +490,10 @@ public struct JobRepository {
         }
     }
 
+    private static let rollbackMarkerPrefix = "rollback-"
+
     private func rollbackMarker(for attempt: ImportCopyAttempt) -> URL {
-        importLockDirectory.appendingPathComponent("rollback-" + attempt.id.uuidString)
+        importLockDirectory.appendingPathComponent(Self.rollbackMarkerPrefix + attempt.id.uuidString)
     }
 
     /// Returns true when the cancellation had to be saved outside SQLite.
@@ -511,8 +513,31 @@ public struct JobRepository {
         rollback.rollbackRequested = true
         // Leave the marker until SQLite owns the decision, including across another crash.
         try markCopyStaged(rollback)
-        try FileManager.default.removeItem(at: marker)
+        _ = unlink(marker.path)
         return rollback
+    }
+
+    func removeFinishedRollbackMarkers() {
+        let directory = importLockDirectory
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        let prefix = Self.rollbackMarkerPrefix
+        let markerIDs = names.compactMap { name -> String? in
+            guard name.hasPrefix(prefix) else { return nil }
+            let id = String(name.dropFirst(prefix.count))
+            return UUID(uuidString: id)?.uuidString == id ? id : nil
+        }
+        guard !markerIDs.isEmpty else { return }
+
+        // An attempt is inserted before its marker is created. Listing first keeps a
+        // concurrently created marker out of this sweep unless its journal is visible.
+        guard let activeIDs = try? pool.read({ db in
+            try String.fetchSet(db, sql: """
+                SELECT upper(json_extract(CAST(attempt_json AS TEXT), '$.id')) FROM import_copy_attempts
+                """)
+        }) else { return }
+        for id in markerIDs where !activeIDs.contains(id) {
+            _ = unlink(directory.appendingPathComponent(prefix + id).path)
+        }
     }
 
     func discardCopyAttempt(

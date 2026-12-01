@@ -493,15 +493,6 @@ public struct CopyEngine {
             throw SDImportError.fileSystemError(operation: "inspect new copy", path: destinationPath, code: errno)
         }
         let initialIdentity = ImportCopyFileIdentity(opened)
-        try didCreate(initialIdentity)
-        var hasAllocatedData = false
-
-        let boundedChunkSize = max(64 * 1024, min(chunkSize, 1024 * 1024))
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: boundedChunkSize, alignment: MemoryLayout<UInt8>.alignment)
-        defer {
-            buffer.deallocate()
-        }
-
         var digest = SHA256()
         var bytesWritten: Int64 = 0
         var finishedWriting = false
@@ -512,6 +503,14 @@ public struct CopyEngine {
                     didInterrupt(StagedImportCopy(info: current, digest: Data(digest.finalize())))
                 }
             }
+        }
+        // Journaling can fail before the first write. Rollback still needs proof of the empty file.
+        try didCreate(initialIdentity)
+        var hasAllocatedData = false
+        let boundedChunkSize = max(64 * 1024, min(chunkSize, 1024 * 1024))
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: boundedChunkSize, alignment: MemoryLayout<UInt8>.alignment)
+        defer {
+            buffer.deallocate()
         }
         while true {
             if shouldCancel() {

@@ -672,6 +672,6 @@
 "A file was preserved during cleanup. You can find it at %@." = "정리 중에 파일을 보존했습니다. 파일 위치는 %@입니다.";
 "A partial file may remain at %@." = "불완전한 파일이 %@에 남아 있을 수 있습니다.";
 "The import stopped before this file was confirmed. Review the file at %@." = "이 파일이 확인되기 전에 가져오기가 중단되었습니다. %@에 있는 파일을 확인하세요.";
-"Cleanup could not inspect the recovery folder at %@. Restore access and try again." = "정리 중에 %@ 위치에 있는 복구 폴더를 확인할 수 없습니다. 접근 권한을 복원한 후 다시 시도하세요.";
+"Cleanup could not access the folder at %@. Restore access and try again." = "정리 중에 %@ 위치의 폴더에 접근할 수 없습니다. 접근 권한을 복원한 후 다시 시도하세요.";
 "Copy cleanup finished. SD Import will retry updating History." = "복사본 정리가 완료되었습니다. SD Import에서 기록 업데이트를 다시 시도합니다.";
 "Import cancelled. %@" = "가져오기가 취소되었습니다. %@";

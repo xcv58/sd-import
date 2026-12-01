@@ -28,6 +28,7 @@ public struct RecoveryService {
 
     @discardableResult
     public func recoverInterruptedImports() throws -> RecoverySummary {
+        jobRepository.removeFinishedRollbackMarkers()
         let interruptedJobs = try jobRepository.interruptedImportJobs()
         var removedPartFiles = 0
 
@@ -190,7 +191,12 @@ public struct RecoveryService {
         }
         let directory = attempt.destination.deletingLastPathComponent()
         guard let current = ImportCopyDirectoryIdentity(at: directory), recorded.matches(current),
-              let parent = OpenImportDestination(at: directory, identity: current) else { return .unavailable }
+              let parent = OpenImportDestination(at: directory, identity: current) else {
+            if attempt.rollbackRequested == true, let denied = inaccessibleDirectory(enclosing: directory) {
+                return .inaccessibleRecoveryFolder(denied)
+            }
+            return .unavailable
+        }
         defer { withExtendedLifetime(parent) {} }
 
         if let rollback = try inspectRollback(attempt, directoryFD: parent.descriptor) {
@@ -228,6 +234,19 @@ public struct RecoveryService {
         }
 
         return .retry(removedStaging: try removeOwnedStaging(attempt))
+    }
+
+    /// A denied ancestor also makes every directory below it look inaccessible.
+    /// Walk up to the directory whose search permission the user needs to restore.
+    private func inaccessibleDirectory(enclosing directory: URL) -> URL? {
+        var candidate = directory
+        var denied: URL?
+        while access(candidate.path, X_OK) == -1, errno == EACCES || errno == EPERM {
+            denied = candidate
+            guard candidate.path != "/" else { break }
+            candidate.deleteLastPathComponent()
+        }
+        return denied
     }
 
     private func inspectRollback(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> CopyRecoveryDisposition? {

@@ -1286,12 +1286,12 @@ final class AppModel: ObservableObject {
     }
 
     private func pickCardFolder(startingAt path: String) -> URL? {
-        guard let url = chooseCardFolderURL(startingAt: path),
+        guard let url = Self.chooseCardFolderURL(startingAt: path),
               retainSelectedFolderAccess(.source, url: url, persistBookmark: true) else { return nil }
         return url
     }
 
-    private func chooseCardFolderURL(startingAt path: String) -> URL? {
+    private static func chooseCardFolderURL(startingAt path: String) -> URL? {
         FilePanelPresenter.chooseDirectoryURL(
             title: L10n.tr("Choose SD Card or Source Folder"),
             initialPath: path
@@ -1636,7 +1636,6 @@ final class AppModel: ObservableObject {
         ejectedSourceVolumeCount = 0
         previewSessions = []
         clearPreviewPlanCache()
-        selectedJobFiles = []
         currentPreviewFiles = []
         knownImportedPreviewFileIDs = []
         mediaContentProfile = nil
@@ -2047,8 +2046,14 @@ final class AppModel: ObservableObject {
                 }
                 importLogger.notice("Scan cancelled")
             } catch {
+                let snapshot = recovering.flatMap {
+                    try? Self.historySnapshot(databaseURL: databaseURL, jobID: $0.jobID)
+                }
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
+                    if let recovering, let snapshot {
+                        self.updateHistoryAfterInterruption(jobID: recovering.jobID, jobs: snapshot.jobs, files: snapshot.files)
+                    }
                     self.currentSummary = nil
                     self.previewSessions = []
                     self.currentPreviewFiles = []
@@ -2979,7 +2984,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                     }
                     self.useOriginalInsta360Folders = false
@@ -2995,7 +3000,7 @@ final class AppModel: ObservableObject {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     self.validatePaths()
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.refreshScanBothReviewHistory(files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                         self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: Self.errorMessage(for: error))
@@ -3045,7 +3050,7 @@ final class AppModel: ObservableObject {
                         self.invalidateScansAtUnmount(expectedSource.mountURL)
                     }
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         if self.currentSummary?.jobID == jobID {
                             self.currentPreviewFiles = snapshot.files
                         } else {
@@ -3091,7 +3096,7 @@ final class AppModel: ObservableObject {
                         failureRenderer: render, cleanupWarning: cleanupWarning
                     )
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                     }
                     self.scanBothSession?.recordInterruptedImport(
                         jobID: jobID, files: snapshot?.files, message: self.statusMessage,
@@ -3103,9 +3108,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func updateHistoryAfterInterruptedCopy(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
+    private func updateHistoryAfterInterruption(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
         self.jobs = jobs
         guard selectedJobID == jobID else { return }
+        historyRefreshTask?.cancel()
+        historyRefreshTask = nil
+        isHistoryLoading = false
         historyDetailTask?.cancel()
         historyDetailTask = nil
         selectedJobFiles = files
@@ -4704,11 +4712,12 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
                     self.jobs = snapshot.jobs
+                    self.isHistoryLoading = false
+                    self.historyRefreshTask = nil
+                    guard self.selectedJobID == selectedJobID else { return }
                     self.selectedJobID = snapshot.selectedJobID
                     self.selectedJobFiles = []
-                    self.isHistoryLoading = false
                     self.isHistoryDetailLoading = false
-                    self.historyRefreshTask = nil
                     if let selectedJobID = snapshot.selectedJobID {
                         self.loadJobDetail(jobID: selectedJobID)
                     }
@@ -4785,14 +4794,17 @@ final class AppModel: ObservableObject {
         jobsRequiringRescan.contains(jobID)
     }
 
-    func rescanSource(startingAt path: String, recoveringJobID: String) {
+    func rescanSource(
+        startingAt path: String, recoveringJobID: String,
+        chooseDirectory: @MainActor (String) -> URL? = AppModel.chooseCardFolderURL
+    ) {
         guard !isWorking, !isEjectingSource else { return }
         guard let databaseURL else {
             showFolderAccessError { L10n.tr("Database is not ready") }
             return
         }
         guard confirmLeavingScanBothResults(actionTitle: L10n.tr("Start New Scan")),
-              let url = chooseCardFolderURL(startingAt: path) else { return }
+              let url = chooseDirectory(path) else { return }
         // Keep the current source bookmark until the rescan is ready to start.
         let sourceAccess = SecurityScopedResourceAccess(url: url)
         defer { withExtendedLifetime(sourceAccess) {} }

@@ -79,7 +79,7 @@ extension SDImportError: LocalizedError {
         case .unconfirmedCopyAt(let url):
             L10n.tr("The import stopped before this file was confirmed. Review the file at \(url.path).")
         case .recoveryFolderUnavailable(let url):
-            L10n.tr("Cleanup could not inspect the recovery folder at \(url.path). Restore access and try again.")
+            L10n.tr("Cleanup could not access the folder at \(url.path). Restore access and try again.")
         case .cleanupHistoryPending:
             L10n.tr("Copy cleanup finished. SD Import will retry updating History.")
         case .jobNotFound(let id):
