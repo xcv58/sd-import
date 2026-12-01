@@ -147,11 +147,13 @@ public struct CopyEngine {
         defer { withExtendedLifetime(opened) {} }
         let directoryFD = opened.descriptor
         func isCancelled() -> Bool { Task.isCancelled || shouldCancel() }
+        var createdDestination = false
         var written: StagedImportCopy?
         do {
             let staged = try stageFile(
                 from: source, to: destination, expectedSize: expectedSize, modificationDate: modificationDate,
                 directoryFD: directoryFD, onChunk: onChunk, shouldCancel: isCancelled,
+                didCreate: { _ in createdDestination = true },
                 didInterrupt: { written = $0 }
             )
             written = staged
@@ -163,8 +165,8 @@ public struct CopyEngine {
                 throw SDImportError.reviewedDestinationChanged
             }
         } catch {
-            if let written {
-                _ = try Self.removeUnchangedCopy(at: destination, written: written, directoryFD: directoryFD)
+            if createdDestination {
+                try Self.rollBackCopy(at: destination, written: written, directoryFD: directoryFD)
             }
             throw error
         }
@@ -243,6 +245,22 @@ public struct CopyEngine {
             throw SDImportError.fileSystemError(operation: "inspect copy", path: url.path, code: code)
         }
         return info
+    }
+
+    static func rollBackCopy(
+        at destination: URL, written: StagedImportCopy?, directoryFD: Int32, recoveryID: UUID = UUID()
+    ) throws {
+        do {
+            if try removeUnchangedCopy(at: destination, written: written, directoryFD: directoryFD, recoveryID: recoveryID) {
+                return
+            }
+        } catch SDImportError.copyPreservedAt(let url) {
+            throw SDImportError.copyPreservedAt(url)
+        } catch {
+            // A filesystem error can leave the original name in place, even if verification never started.
+            throw SDImportError.partialCopyMayRemain(destination)
+        }
+        throw SDImportError.partialCopyMayRemain(destination)
     }
 
     static func removeUnchangedCopy(

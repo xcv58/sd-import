@@ -1634,13 +1634,15 @@ struct ScanBothSessionTests {
                 if scenario == .firstVolumeDisconnectsBeforeSecond, progress.status == "completed" {
                     firstFinished.withLock { $0 = true }
                 }
+                // The scanner may reach the same temporary fixture through /private/var or /var.
+                let source = progress.currentSourcePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
                 if stopsDuringFirstFile {
-                    guard progress.currentSourcePath == firstFile.path, progress.copiedBytes > 0,
+                    guard source == firstFile.resolvingSymlinksInPath(), progress.copiedBytes > 0,
                           progress.importedFiles == 0 else { return }
                 } else {
                     guard hasLaterFile, progress.importedFiles == 1 else { return }
                     if scenario == .unmountDuringCopy {
-                        guard progress.currentSourcePath == laterFile.path, progress.copiedBytes > 14 else { return }
+                        guard source == laterFile.resolvingSymlinksInPath(), progress.copiedBytes > 14 else { return }
                     } else {
                         guard progress.currentSourcePath == nil else { return }
                     }

@@ -23,9 +23,8 @@ struct DiagnosticsReportBuilderTests {
         )
     }
 
-    @Test("diagnostics report excludes file names and source paths")
-    func diagnosticsReportExcludesFileNamesAndSourcePaths() {
-        let snapshot = DiagnosticsReportSnapshot(
+    private func snapshot(status: String, fileError: String) -> DiagnosticsReportSnapshot {
+        DiagnosticsReportSnapshot(
             generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
             appVersion: "1.16",
             appBuild: "16",
@@ -46,7 +45,7 @@ struct DiagnosticsReportBuilderTests {
             backgroundPromptLastHandoffAt: Date(timeIntervalSince1970: 1_700_000_075),
             backgroundPromptLastError: "Could not read /Volumes/CARD/private and /Applications/SD Import.app",
             historyRetention: "90 days",
-            statusMessage: "Import failed",
+            statusMessage: status,
             setupError: nil,
             crashReportDirectory: "/Users/tester/Library/Logs/DiagnosticReports",
             recentCrashReports: [
@@ -75,19 +74,23 @@ struct DiagnosticsReportBuilderTests {
                         destinationDirectory: "/Users/tester/Pictures/Photos",
                         plannedDestinationPath: "/Users/tester/Pictures/Photos/PRIVATE_NAME.CR3",
                         copyStatus: .failed,
-                        error: "source file missing"
+                        error: fileError
                     )
                 )
             ]
         )
+    }
 
+    @Test("diagnostics report excludes file names and source paths")
+    func diagnosticsReportExcludesFileNamesAndSourcePaths() {
         let report = DiagnosticsReportBuilder.markdown(
-            snapshot: snapshot,
+            snapshot: snapshot(status: "Importing at 10 MB/s", fileError: "source file missing"),
             homeDirectory: URL(fileURLWithPath: "/Users/tester", isDirectory: true)
         )
 
         #expect(report.contains(".CR3"))
         #expect(report.contains("source file missing"))
+        #expect(report.contains("Importing at 10 MB/s"))
         #expect(report.contains("## Crash Reports"))
         #expect(report.contains("~/Library/Logs/DiagnosticReports"))
         #expect(report.contains("IPS"))
@@ -104,5 +107,20 @@ struct DiagnosticsReportBuilderTests {
         #expect(!report.contains("PRIVATE_NAME"))
         #expect(!report.contains("/Users/tester"))
         #expect(!report.contains("/Volumes/CARD/DCIM"))
+    }
+
+    @Test("diagnostics omit cleanup paths from both live status and file history")
+    func omitsCleanupPaths() {
+        let output = URL(fileURLWithPath: "/Users/tester/Pictures/My Shoot/unfinished movie.mov")
+        let recovery = URL(fileURLWithPath: "/Volumes/Backup/SD Import Recovery 1/conflicting\nedit.mov")
+        let status = L10n.tr("Import cancelled. \(SDImportError.partialCopyMayRemain(output).localizedDescription)")
+        let detail = SDImportError.copyPreservedAt(recovery).localizedDescription
+        #expect(status.contains(output.path))
+        #expect(detail.contains(recovery.path))
+
+        let report = DiagnosticsReportBuilder.markdown(snapshot: snapshot(status: status, fileError: detail))
+        #expect(!report.contains("unfinished movie.mov"))
+        #expect(!report.contains("SD Import Recovery"))
+        #expect(!report.contains("edit.mov"))
     }
 }

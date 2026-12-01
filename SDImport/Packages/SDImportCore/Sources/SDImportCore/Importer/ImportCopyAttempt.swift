@@ -18,6 +18,8 @@ struct ImportCopyAttempt: Codable {
     var modificationDate: Date?
     var portableReceipt: CopyPortableReceipt?
     var localCopyCommitted: Bool? = nil
+    /// Persisted before cleanup starts so restart cannot publish a copy being rolled back.
+    var rollbackRequested: Bool? = nil
 
     var destination: URL { URL(fileURLWithPath: destinationPath) }
 
@@ -59,10 +61,13 @@ struct ImportCopyDirectoryIdentity: Codable, Sendable {
     }
 
     func matches(at url: URL) -> Bool {
-        guard let current = Self(at: url),
-              inode == current.inode, birthSeconds == current.birthSeconds,
-              birthNanoseconds == current.birthNanoseconds else { return false }
-        return occupiesSameVolume(as: current)
+        guard let current = Self(at: url) else { return false }
+        return matches(current)
+    }
+
+    func matches(_ current: Self) -> Bool {
+        inode == current.inode && birthSeconds == current.birthSeconds
+            && birthNanoseconds == current.birthNanoseconds && occupiesSameVolume(as: current)
     }
 
     func occupiesSameVolume(as other: Self) -> Bool {

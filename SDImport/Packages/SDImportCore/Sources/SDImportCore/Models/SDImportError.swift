@@ -17,10 +17,18 @@ public enum SDImportError: Error, Equatable, Sendable {
     case insufficientDestinationSpace(path: String, requiredBytes: Int64, availableBytes: Int64)
     case copySizeMismatch(expected: Int64, actual: Int64)
     case copyPreservedAt(URL)
+    case partialCopyMayRemain(URL)
     case jobNotFound(String)
     case invalidArgument(String)
     case fileSystemError(operation: String, path: String, code: Int32)
     case cancelled
+
+    public var isCopyCleanupWarning: Bool {
+        switch self {
+        case .copyPreservedAt, .partialCopyMayRemain: true
+        default: false
+        }
+    }
 }
 
 extension SDImportError: LocalizedError {
@@ -56,6 +64,8 @@ extension SDImportError: LocalizedError {
             L10n.tr("Copy verification failed: expected \(expected) bytes, found \(actual) bytes.")
         case .copyPreservedAt(let url):
             L10n.tr("A file was preserved during cleanup. You can find it at \(url.path).")
+        case .partialCopyMayRemain(let url):
+            L10n.tr("A partial file may remain at \(url.path).")
         case .jobNotFound(let id):
             L10n.tr("Import job not found: \(id)")
         case .invalidArgument(let message):

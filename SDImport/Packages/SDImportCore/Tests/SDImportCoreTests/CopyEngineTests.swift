@@ -121,7 +121,8 @@ struct CopyEngineTests {
 
         let engine = CopyEngine(chunkSize: chunkSize, canRenameExclusively: { _ in false })
         var cancelled = false
-        #expect(throws: SDImportError.cancelled) {
+        let expectedError: SDImportError = editOutput ? .partialCopyMayRemain(destination) : .cancelled
+        #expect(throws: expectedError) {
             try engine.copyFile(
                 from: source, to: destination, expectedSize: Int64(bytes.count), modificationDate: date,
                 shouldCancel: {

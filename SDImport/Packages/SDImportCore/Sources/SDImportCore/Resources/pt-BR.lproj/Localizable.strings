@@ -670,3 +670,5 @@
 "Import order" = "Ordem de importação";
 "Include" = "Incluir";
 "A file was preserved during cleanup. You can find it at %@." = "Um arquivo foi preservado durante a limpeza. Você pode encontrá-lo em %@.";
+"A partial file may remain at %@." = "Um arquivo incompleto pode ter ficado em %@.";
+"Import cancelled. %@" = "Importação cancelada. %@";

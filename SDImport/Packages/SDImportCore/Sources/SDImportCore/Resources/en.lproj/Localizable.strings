@@ -670,3 +670,5 @@
 "Import order" = "Import order";
 "Include" = "Include";
 "A file was preserved during cleanup. You can find it at %@." = "A file was preserved during cleanup. You can find it at %@.";
+"A partial file may remain at %@." = "A partial file may remain at %@.";
+"Import cancelled. %@" = "Import cancelled. %@";

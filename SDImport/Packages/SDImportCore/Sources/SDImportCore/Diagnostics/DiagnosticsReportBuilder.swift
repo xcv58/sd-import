@@ -171,7 +171,7 @@ public enum DiagnosticsReportBuilder {
             "- background helper last launch: `\(optionalISODate(snapshot.backgroundPromptAgentLaunchedAt))`",
             "- background helper last handoff: `\(optionalISODate(snapshot.backgroundPromptLastHandoffAt))`",
             "- history retention: `\(snapshot.historyRetention)`",
-            "- status: `\(snapshot.statusMessage)`"
+            "- status: `\(exportableImportMessage(snapshot.statusMessage))`"
         ]
 
         if let lastError = snapshot.backgroundPromptLastError, !lastError.isEmpty {
@@ -243,8 +243,9 @@ public enum DiagnosticsReportBuilder {
             lines.append("| Extension | Kind | Decision | Copy Status | Size | Error |")
             lines.append("| --- | --- | --- | --- | ---: | --- |")
             for file in snapshot.selectedFiles {
+                let error = file.error.map(exportableImportMessage) ?? ""
                 lines.append(
-                    "| \(file.ext.uppercased()) | \(file.mediaKind.rawValue) | \(file.decision.databaseValue) | \(file.copyStatus.databaseValue) | \(file.size) | \(file.error ?? "") |"
+                    "| \(file.ext.uppercased()) | \(file.mediaKind.rawValue) | \(file.decision.databaseValue) | \(file.copyStatus.databaseValue) | \(file.size) | \(error) |"
                 )
             }
         }
@@ -286,6 +287,16 @@ public enum DiagnosticsReportBuilder {
             return "not recorded"
         }
         return isoString(from: date)
+    }
+
+    // Local cleanup warnings include the exact output location. A filename can
+    // contain spaces, punctuation or newlines, so omit the whole message.
+    private static func exportableImportMessage(_ message: String) -> String {
+        guard message.contains("/") else { return message }
+        if message.split(whereSeparator: \.isWhitespace).contains(where: { $0.hasPrefix("/") }) {
+            return "Details omitted (file path)."
+        }
+        return message
     }
 
     private static func redactedDiagnosticMessage(_ message: String, homeDirectory: URL) -> String {

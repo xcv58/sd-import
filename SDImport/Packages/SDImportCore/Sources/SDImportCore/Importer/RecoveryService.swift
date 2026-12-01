@@ -94,11 +94,10 @@ public struct RecoveryService {
             switch disposition {
             case .unavailable:
                 outcome.unavailableFileID = attempt.fileID
-            case .preservedDuringCleanup:
+            case .preservedDuringCleanup(let warning):
                 outcome.needsReview = true
                 try jobRepository.rejectUnverifiedCopy(
-                    attempt, needsDestinationReview: true,
-                    fileError: SDImportError.copyPreservedAt(attempt.claimedDestination).localizedDescription
+                    attempt, needsDestinationReview: true, fileError: warning.localizedDescription
                 )
             case .unverifiedDestination(let removedStaging):
                 outcome.removedPartFiles += removedStaging ? 1 : 0
@@ -153,7 +152,7 @@ public struct RecoveryService {
 
     private enum CopyRecoveryDisposition {
         case unavailable
-        case preservedDuringCleanup
+        case preservedDuringCleanup(SDImportError)
         case unverifiedDestination(removedStaging: Bool)
         case published
         case retry(removedStaging: Bool)
@@ -161,17 +160,25 @@ public struct RecoveryService {
 
     private func inspectInterruptedCopy(_ attempt: ImportCopyAttempt) throws -> CopyRecoveryDisposition {
         // Early journal entries lack the parent identity needed for safe file operations.
-        guard attempt.destinationDirectory != nil else { return .unverifiedDestination(removedStaging: false) }
-        guard attempt.destinationIsAccessible() else { return .unavailable }
+        guard let recorded = attempt.destinationDirectory else { return .unverifiedDestination(removedStaging: false) }
+        let directory = attempt.destination.deletingLastPathComponent()
+        guard let current = ImportCopyDirectoryIdentity(at: directory), recorded.matches(current),
+              let parent = OpenImportDestination(at: directory, identity: current) else { return .unavailable }
+        defer { withExtendedLifetime(parent) {} }
 
         // The process may have stopped after moving the entry but before checking its contents.
-        if try CopyEngine.fileInfo(at: attempt.claimedDestination) != nil {
-            return .preservedDuringCleanup
+        if try hasClaimedDestination(attempt, directoryFD: parent.descriptor) {
+            return .preservedDuringCleanup(.copyPreservedAt(attempt.claimedDestination))
         }
-        let staging = try CopyEngine.fileInfo(at: attempt.staging)
-        let final = try CopyEngine.fileInfo(at: attempt.destination)
+        let final = try CopyEngine.fileInfo(at: attempt.destination, directoryFD: parent.descriptor)
+        if attempt.rollbackRequested == true {
+            // A matching full-size file can still be a cancelled copy. Preserve it for review.
+            if final != nil { return .preservedDuringCleanup(.partialCopyMayRemain(attempt.destination)) }
+            return .retry(removedStaging: false)
+        }
+        let staging = try CopyEngine.fileInfo(at: attempt.staging, directoryFD: parent.descriptor)
         if staging == nil, let final {
-            if try CopyEngine.publishedFileMatches(attempt) {
+            if try CopyEngine.publishedFileMatches(attempt, directoryFD: parent.descriptor) {
                 if attempt.staged == nil, let date = attempt.modificationDate {
                     try CopyEngine.restoreCopyDate(date, at: attempt.destination, identity: ImportCopyFileIdentity(final))
                 }
@@ -197,6 +204,19 @@ public struct RecoveryService {
         }
 
         return .retry(removedStaging: try removeOwnedStaging(attempt))
+    }
+
+    private func hasClaimedDestination(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> Bool {
+        let name = ImportCopyAttempt.recoveryDirectoryName(for: attempt.id)
+        let recoveryFD = openat(directoryFD, name, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard recoveryFD >= 0 else {
+            let code = errno
+            if code == ENOENT || code == ENOTDIR || code == ELOOP { return false }
+            throw SDImportError.fileSystemError(operation: "open recovery directory",
+                                                path: attempt.claimedDestination.deletingLastPathComponent().path, code: code)
+        }
+        defer { close(recoveryFD) }
+        return try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil
     }
 
     private func removeOwnedStaging(_ attempt: ImportCopyAttempt) throws -> Bool {

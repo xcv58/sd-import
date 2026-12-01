@@ -670,3 +670,5 @@
 "Import order" = "导入顺序";
 "Include" = "包括";
 "A file was preserved during cleanup. You can find it at %@." = "清理时保留了一个文件。文件位置为 %@。";
+"A partial file may remain at %@." = "在 %@ 可能留有一个不完整的文件。";
+"Import cancelled. %@" = "导入已取消。%@";

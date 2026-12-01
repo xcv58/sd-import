@@ -670,3 +670,5 @@
 "Import order" = "가져오기 순서";
 "Include" = "포함";
 "A file was preserved during cleanup. You can find it at %@." = "정리 중에 파일을 보존했습니다. 파일 위치는 %@입니다.";
+"A partial file may remain at %@." = "불완전한 파일이 %@에 남아 있을 수 있습니다.";
+"Import cancelled. %@" = "가져오기가 취소되었습니다. %@";

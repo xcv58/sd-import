@@ -747,9 +747,9 @@ public struct ImportEngine {
                     try cancelImport(currentFileID: fileID)
                 } catch SDImportError.sourceVolumeUnavailable {
                     try cancelImport(currentFileID: fileID, reason: .sourceVolumeUnavailable)
-                } catch SDImportError.copyPreservedAt(let url) {
+                } catch let warning as SDImportError where warning.isCopyCleanupWarning {
                     try jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
-                    throw SDImportError.copyPreservedAt(url)
+                    throw warning
                 } catch SDImportError.reviewedDestinationChanged where reviewedDestinations != nil {
                     try stopForPlanChange()
                 } catch SDImportError.reviewedSourceChanged {
@@ -996,23 +996,21 @@ public struct ImportEngine {
     }
 
     private func rollBackVisibleCopy(_ attempt: ImportCopyAttempt, written: StagedImportCopy?, directoryFD: Int32) throws {
-        let removed: Bool
+        // Recovery must know the user's decision before the first reread, rename, or removal.
+        var rollback = attempt
+        rollback.rollbackRequested = true
+        try jobRepository.markCopyStaged(rollback)
         do {
-            removed = try CopyEngine.removeUnchangedCopy(
+            try CopyEngine.rollBackCopy(
                 at: attempt.destination, written: written, directoryFD: directoryFD, recoveryID: attempt.id
             )
-        } catch SDImportError.copyPreservedAt(let url) {
-            let error = SDImportError.copyPreservedAt(url)
-            try jobRepository.rejectUnverifiedCopy(attempt, needsDestinationReview: true, fileError: error.localizedDescription)
-            throw error
-        }
-        if removed {
-            try jobRepository.discardCopyAttempt(attempt)
-        } else {
+        } catch let warning as SDImportError where warning.isCopyCleanupWarning {
             try jobRepository.rejectUnverifiedCopy(
-                attempt, needsDestinationReview: reviewedDestinations != nil || attempt.requiresDestinationReview == true
+                rollback, needsDestinationReview: true, fileError: warning.localizedDescription
             )
+            throw warning
         }
+        try jobRepository.discardCopyAttempt(rollback)
     }
 
     private func removeOwnedCopy(at url: URL, identity: ImportCopyFileIdentity?, directoryFD: Int32) throws {

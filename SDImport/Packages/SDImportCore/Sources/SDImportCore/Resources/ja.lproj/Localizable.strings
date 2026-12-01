@@ -670,3 +670,5 @@
 "Import order" = "読み込み順";
 "Include" = "含める";
 "A file was preserved during cleanup. You can find it at %@." = "クリーンアップ時にファイルを保持しました。保存場所は %@ です。";
+"A partial file may remain at %@." = "不完全なファイルが %@ に残っている可能性があります。";
+"Import cancelled. %@" = "読み込みをキャンセルしました。%@";

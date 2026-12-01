@@ -360,6 +360,7 @@ struct ActiveCopySources: Sendable {
     private let stop = OSAllocatedUnfairLock(initialState: StopEvents())
 
     var disconnectedVolume: String? { stop.withLock { $0.disconnectedVolume } }
+    var userCancelled: Bool { stop.withLock { $0.userCancelled } }
 
     init(volumes: [MountedVolume]) {
         self.volumes = volumes
@@ -3056,14 +3057,22 @@ final class AppModel: ObservableObject {
                 }
                 importLogger.notice("Import cancelled jobID=\(jobID, privacy: .private)")
             } catch {
-                let snapshot = isScanBothImport ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
+                let cleanupWarning = (error as? SDImportError)?.isCopyCleanupWarning == true
+                let snapshot = isScanBothImport || cleanupWarning
+                    ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     self.jobsRequiringRescan.insert(jobID)
                     self.currentImportReceipt = nil
                     self.importProgress = nil
                     let failedOperation = self.activeImportOperation ?? .copy
-                    let render: () -> String = { L10n.tr("Import failed: \(Self.errorMessage(for: error))") }
+                    let cancelledWithCleanupWarning = cleanupWarning && copySources.userCancelled
+                    let render: () -> String = {
+                        let detail = Self.errorMessage(for: error)
+                        return cancelledWithCleanupWarning
+                            ? L10n.tr("Import cancelled. \(detail)")
+                            : L10n.tr("Import failed: \(detail)")
+                    }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
                     if let snapshot {

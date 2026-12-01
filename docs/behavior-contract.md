@@ -204,6 +204,8 @@ Rules:
 - Preserve source modification dates when practical.
 - Verify copied byte size before finalizing.
 - On a destination that requires writing directly to the final filename, create the file exclusively. If the user cancels during writing or verification, remove it only after verifying its identity and the bytes written. Preserve edited or replaced files and previously completed copies.
+- Record the decision to roll back before cleanup begins. After an interruption, recovery honors that decision even when the file contains all the expected bytes.
+- If cleanup cannot verify or remove an output, show its location in the import error and in History so the user can inspect it. Keep the file out of import history's list of successful copies and out of the dedupe ledger.
 - If another program replaces a file during cleanup and its original name cannot be restored safely, keep the file in an SD Import Recovery folder and report its path.
 - On copy failure, remove the active `.part` file when possible.
 - Insert into the dedupe ledger only after a successful copy or confirmed matching existing destination.
@@ -432,7 +434,7 @@ Rules:
 5. Create a different file at the planned destination. Import uses `-copy-N`.
 6. Remove the source file after scan and before import. The job records a failed file.
 7. Restore a failed job's source file. Use Rescan Source, verify the fresh plan recognizes completed copies, and confirm any remaining copy.
-8. Cancel during a large copy. No finalized partial file is left behind. Rescan Source offers a fresh review.
+8. Cancel during a large copy. The app removes the active copy when it can verify it and complete cleanup. If a partial file may remain, the error and History identify its location. Rescan Source offers a fresh review.
 9. Crash during copy. Relaunch recovers the job and handles stale `.part` files.
 10. Prune 30-day History. Old jobs and reports are removed, but dedupe still skips known files.
 11. Insert a real SD card with background prompt enabled. One prompt appears.
