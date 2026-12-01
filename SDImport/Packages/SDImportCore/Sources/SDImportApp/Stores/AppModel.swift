@@ -721,7 +721,13 @@ final class AppModel: ObservableObject {
         }
     }
     private var insta360RescanRecovery: Insta360RescanRecovery?
-    private var rescanContext: RescanContext?
+    private var rescanContext: RescanContext? {
+        didSet {
+            if rescanContext?.accessError == nil, folderAccessFeedbackSource == .rescan {
+                folderAccessFeedback = nil
+            }
+        }
+    }
     var blockedRescanFolder: URL? { rescanContext?.blockedFolder }
     var rescanAccessError: SDImportError? { rescanContext?.accessError }
     var hasInsta360RescanLensesToCopy: Bool {
@@ -794,11 +800,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var folderAccessFeedback: RelocalizableMessage? {
         didSet {
             if folderAccessFeedback == nil {
-                folderAccessFeedbackIsScanBothCollision = false
+                folderAccessFeedbackSource = .general
             }
         }
     }
-    private var folderAccessFeedbackIsScanBothCollision = false
+    private enum FolderAccessFeedbackSource {
+        case general, rescan, scanBothCollision
+    }
+    private var folderAccessFeedbackSource = FolderAccessFeedbackSource.general
     private var statusMessageRenderer: (() -> String)?
     private var statusMessageIsBackgroundPromptFeedback = false
     private var importFailureRenderer: (() -> String)?
@@ -808,9 +817,9 @@ final class AppModel: ObservableObject {
         statusMessageRenderer = render
     }
 
-    private func showFolderAccessError(isScanBothCollision: Bool = false, _ render: @escaping () -> String) {
+    private func showFolderAccessError(source: FolderAccessFeedbackSource = .general, _ render: @escaping () -> String) {
         setLocalizedStatusMessage(render)
-        folderAccessFeedbackIsScanBothCollision = isScanBothCollision
+        folderAccessFeedbackSource = source
         folderAccessFeedback = RelocalizableMessage(statusMessage, render: render)
     }
 
@@ -1943,7 +1952,6 @@ final class AppModel: ObservableObject {
         recovering: RescanContext? = nil
     ) {
         retainPendingScanBothResults()
-        if rescanAccessError != nil { folderAccessFeedback = nil }
         savePreferences()
         scanBothSession = nil
         singleScanMount = nil
@@ -2114,7 +2122,9 @@ final class AppModel: ObservableObject {
         if let previous, event != .scanSucceeded {
             singleScanMount = nil
             scanBothSession = previous
-            if let failureRenderer { showFolderAccessError(failureRenderer) }
+            if let failureRenderer {
+                showFolderAccessError(source: rescanAccessError == nil ? .general : .rescan, failureRenderer)
+            }
             finishImportAttempt(id, event: .recover(hasScannedJob: true))
         } else {
             finishImportAttempt(id, event: event, failureRenderer: failureRenderer)
@@ -3833,7 +3843,7 @@ final class AppModel: ObservableObject {
               ) else { return true }
         let firstVolume = session.volumeTitle(for: first)
         let secondVolume = session.volumeTitle(for: second)
-        showFolderAccessError(isScanBothCollision: true) {
+        showFolderAccessError(source: .scanBothCollision) {
             L10n.tr("\(firstVolume) and \(secondVolume) both target \(filename) in the same folder. Change one volume’s Shoot name or Folder label in Customize Dates, or skip that volume.")
         }
         return false
@@ -3994,7 +4004,7 @@ final class AppModel: ObservableObject {
         }
         scanBothSession?.skipEntry(entryID)
         rebuildSharedScanBothReview()
-        if folderAccessFeedbackIsScanBothCollision {
+        if folderAccessFeedbackSource == .scanBothCollision {
             folderAccessFeedback = nil
         }
     }
@@ -4858,7 +4868,7 @@ final class AppModel: ObservableObject {
               var context = rescanContext, let folder = context.blockedFolder,
               let grant = chooseFolder(folder) else { return }
         guard Self.isSameOrDescendant(folder, of: grant.url) else {
-            showFolderAccessError { L10n.tr("Choose \(folder.path) to restore access.") }
+            showFolderAccessError(source: .rescan) { L10n.tr("Choose \(folder.path) to restore access.") }
             return
         }
         context.access.removeAll { $0.url.standardizedFileURL == grant.url.standardizedFileURL }
@@ -4932,7 +4942,7 @@ final class AppModel: ObservableObject {
             guard let grant = Self.chooseRescanFolderAccess(suggested) else { return nil }
             guard grant.isActive, folders.allSatisfy({ Self.isSameOrDescendant($0, of: grant.url) }) else {
                 let destination = suggested.path
-                showFolderAccessError { L10n.tr("Choose \(destination) to restore access.") }
+                showFolderAccessError(source: .rescan) { L10n.tr("Choose \(destination) to restore access.") }
                 return nil
             }
             access.append(grant)

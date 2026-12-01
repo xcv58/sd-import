@@ -180,7 +180,7 @@ public enum L10n {
             "Portable import history was not updated because the source changed during import",
             "Ignored 1 invalid or corrupted portable import record",
         ]
-        for (sourceLanguage, entries) in portableWarningCatalogs {
+        for (sourceLanguage, entries) in messageCatalogs {
             for key in staticKeys where entries[key] == value {
                 switch key {
                 case staticKeys[0]:
@@ -228,7 +228,7 @@ public enum L10n {
             case .receiptTooLarge:
                 key = "The portable import receipt is too large (%@)"
             }
-            if portableWarningCatalogs.contains(where: { catalog in
+            if messageCatalogs.contains(where: { catalog in
                 catalog.1[key].flatMap { formattedArgument(in: detail, matching: $0) } != nil
             }) {
                 switch sizeWarning {
@@ -239,7 +239,7 @@ public enum L10n {
                 }
             }
         }
-        for (_, entries) in portableWarningCatalogs {
+        for (_, entries) in messageCatalogs {
             if entries["The portable import receipt contains invalid or inconsistent file identity data"] == detail {
                 return render("The portable import receipt contains invalid or inconsistent file identity data")
             }
@@ -278,7 +278,14 @@ public enum L10n {
         return String(value.dropFirst(prefix.count).dropLast(suffix.count))
     }
 
-    private static let portableWarningCatalogs: [(String, [String: String])] = supportedLanguages.compactMap { language in
+    static func isFolderAccessCorrection(_ message: String) -> Bool {
+        messageCatalogs.contains { _, entries in
+            guard let format = entries["Choose %@ to restore access."] else { return false }
+            return formattedArgument(in: message, matching: format)?.hasPrefix("/") == true
+        }
+    }
+
+    private static let messageCatalogs: [(String, [String: String])] = supportedLanguages.compactMap { language in
         localizedEntries(for: language).map { (language, $0) }
     }
 

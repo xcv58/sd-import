@@ -291,10 +291,11 @@ public enum DiagnosticsReportBuilder {
 
     // Local cleanup warnings include the exact output location. A filename can
     // contain spaces, punctuation or newlines, so omit the whole message.
-    // Some languages place the path directly after sentence punctuation.
+    // A folder-picker correction can place its path directly after a translated word.
     private static func exportableImportMessage(_ message: String) -> String {
         guard message.contains("/") else { return message }
-        if message.range(of: #"(?:^|[\s\p{P}])/"#, options: .regularExpression) != nil {
+        if message.range(of: #"(?:^|[\s\p{P}])/"#, options: .regularExpression) != nil
+            || L10n.isFolderAccessCorrection(message) {
             return "Details omitted (file path)."
         }
         return message

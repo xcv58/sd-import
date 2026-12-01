@@ -78,6 +78,36 @@ struct HistoryRescanTests {
         }
     }
 
+    @Test("Back to Source dismisses the wrong-folder warning before scanning the same source again")
+    func scanAfterReturningToSource() async throws {
+        try await withBlockedRescan(deniedFileCount: 1) { model, jobs, jobID, _, _ in
+            try await wait { !model.isWorking }
+            let folder = try #require(model.blockedRescanFolder)
+            let source = URL(fileURLWithPath: model.cardPath, isDirectory: true)
+            let originalJobs = Set(try jobs.listJobs().map(\.id))
+            model.allowRescanFolderAccess { _ in SecurityScopedResourceAccess(url: source) }
+            try #require(model.folderAccessFeedback?.text == L10n.tr("Choose \(folder.path) to restore access."))
+
+            model.recoverImportWorkspace()
+            #expect(model.importUIPhase == .source)
+            #expect(model.statusMessage == L10n.tr("Ready"))
+            #expect(model.rescanAccessError == nil)
+            #expect(model.folderAccessFeedback == nil)
+            #expect(try jobs.copyAttempts(jobID: jobID).count == 1)
+
+            try #require(chmod(folder.path, 0o700) == 0)
+            model.scan()
+            try await wait { !model.isWorking }
+            let fresh = try #require(model.currentSummary)
+            #expect(model.importUIPhase == .review)
+            #expect(model.folderAccessFeedback == nil)
+            #expect(fresh.scannedFiles == 2)
+            #expect(fresh.jobID != jobID)
+            #expect(Set(try jobs.listJobs().map(\.id)) == originalJobs.union([fresh.jobID]))
+            #expect(try jobs.copyAttempts(jobID: jobID).isEmpty)
+        }
+    }
+
     @Test("Allow Access retries interrupted photos and movies without changing the default destination")
     func grantsRecoveryFolderAccess() async throws {
         try await withBlockedRescan(deniedFileCount: 2) { model, jobs, jobID, _, folders in

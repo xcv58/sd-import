@@ -134,4 +134,22 @@ struct DiagnosticsReportBuilderTests {
         #expect(!report.contains("Private Shoot"))
         #expect(!report.contains("unfinished.mov"))
     }
+
+    @Test("diagnostics hide wrong-folder corrections and keep transfer rates in every supported language",
+          arguments: L10n.supportedLanguages)
+    func omitsFolderPickerCorrection(language: String) {
+        let folder = "/Volumes/Backup/Private Shoot\nRecovery Folder"
+        let correction = L10n.tr("Choose \(folder) to restore access.", language: language)
+        #expect(correction.contains(folder))
+        let report = DiagnosticsReportBuilder.markdown(snapshot: snapshot(status: correction, fileError: correction))
+        #expect(report.contains("- status: `Details omitted (file path).`"))
+        #expect(!report.contains("Private Shoot"))
+        #expect(!report.contains("Recovery Folder"))
+
+        let speed = "10 MB"
+        let progress = L10n.tr("Importing \(42)% at \(speed)/s", language: language)
+        let progressReport = DiagnosticsReportBuilder.markdown(snapshot: snapshot(status: progress, fileError: "I/O error"))
+        #expect(progressReport.contains(progress))
+        #expect(progressReport.contains("I/O error"))
+    }
 }

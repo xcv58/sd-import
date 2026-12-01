@@ -235,7 +235,8 @@ Rules:
 - Failed files retain per-file errors.
 - History offers Rescan Source for unfinished imports from cards and folders. Rescan checks outstanding copy attempts for the selected job, including attempts created by older versions. If a folder is inaccessible, show the path and stop before creating a job. Allow Access lets the user choose that folder or an enclosing directory and retry the same rescan. Cancelling the picker keeps the job available for another attempt.
 - If macOS allows traversal but denies reading a folder’s attributes, Rescan Source identifies the blocked folder. If access to that folder still fails after the user selects it, explain that its permissions need to change.
-- If the recovery folder is accessible and macOS denies reading the retained file’s attributes, identify the file in the error, History, and saved reports. Keep the copy pending until its permissions allow recovery. A successful rescan clears any earlier correction about the folder chosen in Allow Access.
+- If the recovery folder is accessible and macOS denies reading the retained file’s attributes, identify the file in the error, History, and saved reports. Keep the copy pending until its permissions allow recovery.
+- If the user chooses the wrong folder in Allow Access, show the required path in the app and omit it from copied or exported diagnostics in every supported language. Clear the correction when the user retries or chooses Back to Source.
 - Starting a new scan or changing the source asks before closing a Scan Both session with pending results. The previous results remain available if the user cancels, the new source cannot be opened, or every new volume fails to scan.
 - If a planned source volume disconnects during a copy, the app stops the operation and names the volume. Files already copied remain in History.
 - If an included volume disconnects during Scan Both review, the app names the volume and blocks Start Imports until a fresh scan.
