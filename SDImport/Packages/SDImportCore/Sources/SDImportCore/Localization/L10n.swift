@@ -278,11 +278,14 @@ public enum L10n {
         return String(value.dropFirst(prefix.count).dropLast(suffix.count))
     }
 
-    static func isFolderAccessCorrection(_ message: String) -> Bool {
-        messageCatalogs.contains { _, entries in
-            guard let format = entries["Choose %@ to restore access."] else { return false }
-            return formattedArgument(in: message, matching: format)?.hasPrefix("/") == true
+    public static func folderInAccessCorrection(_ message: String) -> URL? {
+        guard message.contains("/") else { return nil }
+        for (_, entries) in messageCatalogs {
+            guard let format = entries["Choose %@ to restore access."],
+                  let path = formattedArgument(in: message, matching: format), path.hasPrefix("/") else { continue }
+            return URL(fileURLWithPath: path, isDirectory: true)
         }
+        return nil
     }
 
     private static let messageCatalogs: [(String, [String: String])] = supportedLanguages.compactMap { language in

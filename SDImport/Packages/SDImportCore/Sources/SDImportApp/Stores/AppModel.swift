@@ -5519,6 +5519,7 @@ final class AppModel: ObservableObject {
             backgroundPromptLastError: backgroundPromptEffectiveError,
             historyRetention: historyRetention.diagnosticsTitle,
             statusMessage: statusMessage,
+            recoveryFolder: folderAccessFeedback.flatMap { L10n.folderInAccessCorrection($0.text) } ?? blockedRescanFolder,
             setupError: setupError,
             crashReportDirectory: crashReportDirectory.path,
             recentCrashReports: recentCrashReports.map(DiagnosticsCrashReportSummary.init(candidate:)),

@@ -23,7 +23,11 @@ struct DiagnosticsReportBuilderTests {
         )
     }
 
-    private func snapshot(status: String, fileError: String) -> DiagnosticsReportSnapshot {
+    private func snapshot(
+        status: String, fileError: String, recoveryFolder: URL? = nil,
+        sourcePath: String = "/Volumes/CARD/DCIM/100MEDIA",
+        photosPath: String = "/Users/tester/Pictures/Photos", videosPath: String = "/Users/tester/Movies/Footage"
+    ) -> DiagnosticsReportSnapshot {
         DiagnosticsReportSnapshot(
             generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
             appVersion: "1.16",
@@ -31,9 +35,9 @@ struct DiagnosticsReportBuilderTests {
             osVersion: "macOS 14.6",
             architecture: "arm64",
             updateFeedConfigured: true,
-            sourcePath: "/Volumes/CARD/DCIM/100MEDIA",
-            photosPath: "/Users/tester/Pictures/Photos",
-            videosPath: "/Users/tester/Movies/Footage",
+            sourcePath: sourcePath,
+            photosPath: photosPath,
+            videosPath: videosPath,
             sourceStatus: "Ready",
             photosStatus: "Ready",
             videosStatus: "Ready",
@@ -46,6 +50,7 @@ struct DiagnosticsReportBuilderTests {
             backgroundPromptLastError: "Could not read /Volumes/CARD/private and /Applications/SD Import.app",
             historyRetention: "90 days",
             statusMessage: status,
+            recoveryFolder: recoveryFolder,
             setupError: nil,
             crashReportDirectory: "/Users/tester/Library/Logs/DiagnosticReports",
             recentCrashReports: [
@@ -151,5 +156,44 @@ struct DiagnosticsReportBuilderTests {
         let progressReport = DiagnosticsReportBuilder.markdown(snapshot: snapshot(status: progress, fileError: "I/O error"))
         #expect(progressReport.contains(progress))
         #expect(progressReport.contains("I/O error"))
+    }
+
+    @Test("a blocked folder and its subfolders stay private throughout repeated diagnostics exports",
+          arguments: L10n.supportedLanguages, ["/Users/Shared/Client Archive", "/Volumes/Client Drive"])
+    func omitsConfiguredRecoveryFolder(language: String, path: String) {
+        let correction = L10n.tr("Choose \(path) to restore access.", language: language)
+        let copied = L10n.tr("Diagnostics copied", language: language)
+        let activeFolder = URL(fileURLWithPath: path, isDirectory: true)
+        func report(status: String, fileError: String = "", recoveryFolder: URL? = nil) -> String {
+            DiagnosticsReportBuilder.markdown(snapshot: snapshot(
+                status: status, fileError: fileError, recoveryFolder: recoveryFolder,
+                sourcePath: "/Volumes/Other Card/DCIM", photosPath: path, videosPath: path.uppercased() + "/Movies"
+            ))
+        }
+        for output in [report(status: correction), report(status: copied, recoveryFolder: activeFolder),
+                       report(status: copied, fileError: correction)] {
+            #expect(!output.contains(path))
+            #expect(output.contains("- photos: `<redacted-path>` (Ready)"))
+            #expect(output.contains("- videos: `<redacted-path>` (Ready)"))
+            #expect(output.contains("- source: `/Volumes/Other Card/...` (Ready)"))
+        }
+    }
+
+    @Test("diagnostics conceal a configured alias for the blocked folder and preserve a similarly named sibling")
+    func omitsAliasForRecoveryFolder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let blocked = root.appendingPathComponent("Shoot", isDirectory: true)
+        let alias = root.appendingPathComponent("Current", isDirectory: true)
+        let sibling = root.appendingPathComponent("Shoot Archive", isDirectory: true)
+        try fm.createDirectory(at: blocked, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createSymbolicLink(at: alias, withDestinationURL: blocked)
+        let output = DiagnosticsReportBuilder.markdown(snapshot: snapshot(
+            status: "Diagnostics copied", fileError: "", recoveryFolder: blocked,
+            photosPath: alias.path, videosPath: sibling.path
+        ))
+        #expect(output.contains("- photos: `<redacted-path>` (Ready)"))
+        #expect(output.contains("- videos: `\(DiagnosticsReportBuilder.redactedPath(sibling.path))` (Ready)"))
     }
 }
