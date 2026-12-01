@@ -589,6 +589,9 @@ public struct JobRepository {
     func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool, cleanupWarning: SDImportError? = nil) throws {
         try pool.write { db in
             if let cleanupWarning {
+                // Keep the job discoverable across a crash after the last attempt is removed.
+                try db.execute(sql: "UPDATE jobs SET recovery_finalization = 'totals' WHERE job_id = ?",
+                               arguments: [attempt.jobID])
                 try Self.writeFileCopyStatus(
                     id: attempt.fileID, status: .failed, finalDestinationPath: nil, error: cleanupWarning.localizedDescription,
                     decision: nil, knownSource: nil, completedAt: Date(), db: db

@@ -675,3 +675,6 @@
 "Cleanup could not access the folder at %@. Restore access and try again." = "清理时无法访问位于 %@ 的文件夹。请恢复访问权限后重试。";
 "Copy cleanup finished. SD Import will retry updating History." = "副本清理已完成。SD Import 将再次尝试更新历史记录。";
 "Import cancelled. %@" = "导入已取消。%@";
+"macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS 仍不允许访问 %@。请更改该文件夹的权限后重试。";
+"The import reports could not be updated. %@ SD Import will retry on the next launch." = "无法更新导入报告。%@ SD Import 将在下次启动时重试。";
+"Import History could not be updated. %@" = "无法更新导入历史记录。%@";

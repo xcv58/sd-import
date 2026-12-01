@@ -37,15 +37,12 @@ public struct ReportWriter {
         return ReportPaths(jsonURL: jsonURL, markdownURL: markdownURL)
     }
 
-    @discardableResult
-    func rewriteIfPossible(jobID: String, jobRepository: JobRepository) -> Bool {
-        guard
-            let job = try? jobRepository.fetchJob(id: jobID),
-            let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath,
-            let files = try? jobRepository.fetchJobFiles(jobID: jobID)
-        else {
-            return false
+    func rewriteReports(jobID: String, jobRepository: JobRepository) throws {
+        guard let (job, finalization) = try jobRepository.fetchJobForRecovery(id: jobID) else {
+            throw SDImportError.jobNotFound(jobID)
         }
+        guard let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath else { return }
+        let files = try jobRepository.fetchJobFiles(jobID: jobID)
 
         let summary = ScanSummary(
             jobID: job.id,
@@ -60,7 +57,11 @@ public struct ReportWriter {
             conflictFiles: job.conflictFiles
         )
         let baseURL = URL(fileURLWithPath: reportPath, isDirectory: false).deletingPathExtension()
-        return (try? writeReport(summary: summary, files: files, baseURL: baseURL)) != nil
+        _ = try writeReport(summary: summary, files: files, baseURL: baseURL)
+        if finalization == .reports {
+            // If the acknowledgment fails, startup can rewrite both reports safely.
+            try? jobRepository.finishRecoveryReports(jobID: jobID)
+        }
     }
 
     private func markdown(summary: ScanSummary, files: [JobFileRecord]) -> String {

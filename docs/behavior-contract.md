@@ -210,6 +210,7 @@ Rules:
 - If cleanup cannot verify or remove an output, show its current location in the import error, History, and the saved JSON and Markdown reports. Keep the file out of import history's list of successful copies and out of the dedupe ledger.
 - If recovery cannot reach its folder because access to it or an enclosing folder is denied, identify the blocked folder in History and the saved reports. Rescan Source keeps the file pending and the warning visible in History until access returns. Exclude the pending file from the failed count.
 - If recovery stops after updating a file’s status, resume from that decision on the next launch. Bring the job totals and both saved reports up to date, including the location of any preserved file.
+- When a live cancellation records a retained file, keep the job eligible for recovery until its totals and configured reports are saved. If writing a report fails, show the reason with the retained-file warning and retry on a later launch.
 - If a card disconnects during cleanup, show both the disconnection and the retained-file location in the import error and the Scan Both receipt, even if History has no counts yet. Hovering over a truncated History warning shows its full text, including the path.
 - If another program replaces a file during cleanup and its original name cannot be restored safely, keep the file in an SD Import Recovery folder and report its path.
 - On copy failure, remove the active `.part` file when possible.
@@ -233,6 +234,7 @@ Rules:
 - Import updates the same job.
 - Failed files retain per-file errors.
 - History offers Rescan Source for unfinished imports from cards and folders. Rescan checks outstanding copy attempts for the selected job, including attempts created by older versions. If a folder is inaccessible, show the path and stop before creating a job. Allow Access lets the user choose that folder or an enclosing directory and retry the same rescan. Cancelling the picker keeps the job available for another attempt.
+- If macOS allows traversal but denies reading a folder’s attributes, Rescan Source identifies the blocked folder. If access to that folder still fails after the user selects it, explain that its permissions need to change.
 - Starting a new scan or changing the source asks before closing a Scan Both session with pending results. The previous results remain available if the user cancels, the new source cannot be opened, or every new volume fails to scan.
 - If a planned source volume disconnects during a copy, the app stops the operation and names the volume. Files already copied remain in History.
 - If an included volume disconnects during Scan Both review, the app names the volume and blocks Start Imports until a fresh scan.

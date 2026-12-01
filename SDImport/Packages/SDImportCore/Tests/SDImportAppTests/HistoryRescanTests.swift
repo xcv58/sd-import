@@ -42,14 +42,16 @@ struct HistoryRescanTests {
             model.allowRescanFolderAccess { _ in nil }
             #expect(model.blockedRescanFolder == first)
             model.allowRescanFolderAccess { _ in SecurityScopedResourceAccess(url: second) }
-            #expect(model.folderAccessFeedback?.text.contains(first.path) == true)
+            #expect(model.folderAccessFeedback?.text == L10n.tr("Choose \(first.path) to restore access."))
             #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs)
 
             // Re-selecting a folder does not override its POSIX permissions.
             model.allowRescanFolderAccess { SecurityScopedResourceAccess(url: $0) }
             try await wait { !model.isWorking }
             #expect(model.blockedRescanFolder == first)
-            #expect(model.statusMessage.contains(first.path))
+            let permissionMessage = L10n.tr("macOS still denies access to \(first.path). Change the folder’s permissions and try again.")
+            #expect(model.statusMessage == permissionMessage)
+            #expect(model.importFailure?.message == permissionMessage)
             #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs)
 
             weak var firstGrant: SecurityScopedResourceAccess?
@@ -65,6 +67,7 @@ struct HistoryRescanTests {
             }
             try await wait { !model.isWorking }
             try #require(model.blockedRescanFolder == second)
+            #expect(model.statusMessage.contains(SDImportError.recoveryFolderUnavailable(second).localizedDescription))
             #expect(firstGrant != nil)
             #expect(try jobs.copyAttempts(jobID: jobID).count == 1)
 

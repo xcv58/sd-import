@@ -43,8 +43,14 @@ If `Rescan Source` stops because SD Import cannot reach the original destination
 click `Allow Access`. Choose the folder named in the message or a folder that
 contains it. SD Import retries the interrupted job using that selection. Your
 default destinations stay the same. If macOS still denies access, check the
-folder’s permissions and try again. History and the saved report also show
+folder’s permissions. SD Import needs permission to read the folder’s information.
+History and the saved report also show
 which folder needs access.
+
+If cancellation leaves a file to review and SD Import cannot save the reports,
+the warning gives you the file’s location and the reason the report write failed.
+Resolve the reported problem and reopen SD Import. It can recreate the reports
+from History without copying the media again.
 
 Select the original source folder on the card or Mac when choosing a folder to
 scan. Source paths through user-created symbolic links are rejected.

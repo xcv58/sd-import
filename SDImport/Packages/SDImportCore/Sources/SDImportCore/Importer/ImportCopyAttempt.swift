@@ -53,8 +53,16 @@ struct ImportCopyDirectoryIdentity: Codable, Sendable {
     let volumeUUID: String?
 
     init?(at url: URL) {
+        try? self.init(reading: url)
+    }
+
+    init?(reading url: URL) throws {
+        let path = url.path
         var info = stat()
-        guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        guard stat(path, &info) == 0 else {
+            throw SDImportError.fileSystemError(operation: "inspect destination directory", path: path, code: errno)
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return nil }
         inode = info.st_ino
         birthSeconds = Int64(info.st_birthtimespec.tv_sec)
         birthNanoseconds = Int64(info.st_birthtimespec.tv_nsec)
@@ -77,9 +85,8 @@ struct ImportCopyDirectoryIdentity: Codable, Sendable {
         return device == other.device
     }
 
-    func matchesOpenedDirectory(_ descriptor: Int32) -> Bool {
-        var info = stat()
-        return fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+    func matchesOpenedDirectory(_ info: stat) -> Bool {
+        info.st_mode & S_IFMT == S_IFDIR
             && inode == info.st_ino && device == info.st_dev
             && birthSeconds == info.st_birthtimespec.tv_sec
             && birthNanoseconds == info.st_birthtimespec.tv_nsec
@@ -89,10 +96,23 @@ struct ImportCopyDirectoryIdentity: Codable, Sendable {
 final class OpenImportDestination {
     let descriptor: Int32
 
-    init?(at directory: URL, identity: ImportCopyDirectoryIdentity) {
-        let descriptor = open(directory.path, O_SEARCH | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-        guard identity.matchesOpenedDirectory(descriptor) else {
+    convenience init?(at directory: URL, identity: ImportCopyDirectoryIdentity) {
+        try? self.init(opening: directory, identity: identity)
+    }
+
+    init?(opening directory: URL, identity: ImportCopyDirectoryIdentity) throws {
+        let path = directory.path
+        let descriptor = open(path, O_SEARCH | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            throw SDImportError.fileSystemError(operation: "open destination directory", path: path, code: errno)
+        }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw SDImportError.fileSystemError(operation: "inspect opened directory", path: path, code: code)
+        }
+        guard identity.matchesOpenedDirectory(info) else {
             close(descriptor)
             return nil
         }

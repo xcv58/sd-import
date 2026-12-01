@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import GRDB
 
 public struct ImportEngine {
     private static let modificationDateFormatterKey = "SDImport.ImportEngine.modificationDateFormatter"
@@ -310,12 +311,6 @@ public struct ImportEngine {
                 needsDestinationReview: true
             )
             throw reason
-        }
-
-        func finishWithCleanupWarning(_ warning: SDImportError) throws -> Never {
-            try? jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
-            reportWriter.rewriteIfPossible(jobID: jobID, jobRepository: jobRepository)
-            throw warning
         }
 
         refreshPortableFingerprints()
@@ -757,7 +752,7 @@ public struct ImportEngine {
                 } catch SDImportError.sourceVolumeUnavailable {
                     try cancelImport(currentFileID: fileID, reason: .sourceVolumeUnavailable)
                 } catch let warning as SDImportError where warning.isCopyCleanupWarning {
-                    try finishWithCleanupWarning(warning)
+                    throw warning
                 } catch SDImportError.reviewedDestinationChanged where reviewedDestinations != nil {
                     try stopForPlanChange()
                 } catch SDImportError.reviewedSourceChanged {
@@ -821,7 +816,7 @@ public struct ImportEngine {
                         try jobRepository.rejectUnverifiedCopy(published, needsDestinationReview: requiresReviewedDestinations)
                     }
                 } catch let warning as SDImportError where warning.isCopyCleanupWarning {
-                    try finishWithCleanupWarning(warning)
+                    throw warning
                 } catch {
                     // Keep the journal for recovery when verification or bookkeeping cannot finish.
                     try? jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
@@ -870,7 +865,7 @@ public struct ImportEngine {
             completedAt: Date(),
             needsDestinationReview: failedFiles == 0 ? false : nil
         )
-        reportWriter.rewriteIfPossible(jobID: jobID, jobRepository: jobRepository)
+        try? reportWriter.rewriteReports(jobID: jobID, jobRepository: jobRepository)
         emit(status: terminalStatus, forceProcessedBytes: totalBytes)
 
         let finalFiles = try jobRepository.fetchJobFiles(jobID: jobID)
@@ -1036,15 +1031,27 @@ public struct ImportEngine {
             }
             if let cleanupWarning {
                 try jobRepository.rejectUnverifiedCopy(rollback, needsDestinationReview: true, cleanupWarning: cleanupWarning)
+                try jobRepository.refreshImportTotals(jobID: attempt.jobID, finalStatus: .failed)
             } else {
                 try jobRepository.discardCopyAttempt(rollback)
             }
         } catch {
-            if let cleanupWarning { throw cleanupWarning }
+            if let cleanupWarning {
+                let reason = (error as? DatabaseError)?.message ?? error.localizedDescription
+                throw SDImportError.cleanupHistoryUpdateFailed(warning: cleanupWarning, reason: reason)
+            }
             // Recovery can finish from the unfinished journal even without a rollback marker.
             throw SDImportError.cleanupHistoryPending
         }
-        if let cleanupWarning { throw cleanupWarning }
+        if let cleanupWarning {
+            do {
+                try reportWriter.rewriteReports(jobID: attempt.jobID, jobRepository: jobRepository)
+            } catch {
+                let reason = (error as? DatabaseError)?.message ?? error.localizedDescription
+                throw SDImportError.cleanupReportsPending(warning: cleanupWarning, reason: reason)
+            }
+            throw cleanupWarning
+        }
     }
 
     private func removeOwnedCopy(at url: URL, identity: ImportCopyFileIdentity?, directoryFD: Int32) throws {

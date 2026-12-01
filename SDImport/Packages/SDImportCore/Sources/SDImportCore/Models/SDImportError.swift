@@ -21,6 +21,8 @@ public enum SDImportError: Error, Equatable, Sendable {
     case unconfirmedCopyAt(URL)
     case recoveryFolderUnavailable(URL)
     case cleanupHistoryPending
+    indirect case cleanupHistoryUpdateFailed(warning: SDImportError, reason: String)
+    indirect case cleanupReportsPending(warning: SDImportError, reason: String)
     case jobNotFound(String)
     case invalidArgument(String)
     case fileSystemError(operation: String, path: String, code: Int32)
@@ -35,6 +37,8 @@ public enum SDImportError: Error, Equatable, Sendable {
 
     var retainedCopyLocation: URL? {
         switch self {
+        case .cleanupHistoryUpdateFailed(let warning, _), .cleanupReportsPending(let warning, _):
+            warning.retainedCopyLocation
         case .copyPreservedAt(let url), .partialCopyMayRemain(let url), .unconfirmedCopyAt(let url): url
         default: nil
         }
@@ -82,6 +86,10 @@ extension SDImportError: LocalizedError {
             L10n.tr("Cleanup could not access the folder at \(url.path). Restore access and try again.")
         case .cleanupHistoryPending:
             L10n.tr("Copy cleanup finished. SD Import will retry updating History.")
+        case .cleanupHistoryUpdateFailed(let warning, let reason):
+            warning.localizedDescription + "\n" + L10n.tr("Import History could not be updated. \(reason)")
+        case .cleanupReportsPending(let warning, let reason):
+            warning.localizedDescription + "\n" + L10n.tr("The import reports could not be updated. \(reason) SD Import will retry on the next launch.")
         case .jobNotFound(let id):
             L10n.tr("Import job not found: \(id)")
         case .invalidArgument(let message):

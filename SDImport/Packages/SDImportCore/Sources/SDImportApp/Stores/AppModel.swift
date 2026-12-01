@@ -2053,8 +2053,12 @@ final class AppModel: ObservableObject {
                 }
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
+                    var stillDeniedFolder: URL?
                     if case SDImportError.recoveryFolderUnavailable(let folder) = error {
                         self.rescanContext?.blockedFolder = folder
+                        if recovering?.blockedFolder?.standardizedFileURL == folder.standardizedFileURL {
+                            stillDeniedFolder = folder
+                        }
                     }
                     if let recovering, let snapshot {
                         self.updateHistoryAfterInterruption(jobID: recovering.jobID, jobs: snapshot.jobs, files: snapshot.files)
@@ -2064,7 +2068,12 @@ final class AppModel: ObservableObject {
                     self.currentPreviewFiles = []
                     self.knownImportedPreviewFileIDs = []
                     self.clearPreviewPlanCache()
-                    let render: () -> String = { L10n.tr("Scan failed: \(Self.errorMessage(for: error))") }
+                    let render: () -> String = {
+                        if let stillDeniedFolder {
+                            return L10n.tr("macOS still denies access to \(stillDeniedFolder.path). Change the folder’s permissions and try again.")
+                        }
+                        return L10n.tr("Scan failed: \(Self.errorMessage(for: error))")
+                    }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
                     self.finishScanAttempt(
@@ -4839,8 +4848,7 @@ final class AppModel: ObservableObject {
         guard !isWorking, !isEjectingSource, let databaseURL,
               var context = rescanContext, let folder = context.blockedFolder,
               let grant = chooseFolder(folder) else { return }
-        guard Self.isSameOrDescendant(folder, of: grant.url),
-              grant.isActive || AppDistribution.current != .macAppStore else {
+        guard Self.isSameOrDescendant(folder, of: grant.url) else {
             showFolderAccessError { L10n.tr("Choose \(folder.path) to restore access.") }
             return
         }

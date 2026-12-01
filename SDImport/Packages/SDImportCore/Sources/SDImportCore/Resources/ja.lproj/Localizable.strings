@@ -675,3 +675,6 @@
 "Cleanup could not access the folder at %@. Restore access and try again." = "クリーンアップ中に %@ にあるフォルダにアクセスできませんでした。アクセスを復元してから、もう一度お試しください。";
 "Copy cleanup finished. SD Import will retry updating History." = "コピーのクリーンアップが完了しました。SD Import は履歴の更新を再試行します。";
 "Import cancelled. %@" = "読み込みをキャンセルしました。%@";
+"macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS は %@ へのアクセスを引き続き拒否しています。フォルダのアクセス権を変更して、もう一度お試しください。";
+"The import reports could not be updated. %@ SD Import will retry on the next launch." = "読み込みレポートを更新できませんでした。%@ SD Import は次回の起動時に再試行します。";
+"Import History could not be updated. %@" = "読み込み履歴を更新できませんでした。%@";

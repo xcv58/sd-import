@@ -168,11 +168,8 @@ public struct RecoveryService {
     }
 
     private func rewriteRecoveryReports(for job: ImportJob) {
-        guard job.summaryMarkdownPath != nil || job.summaryJSONPath != nil,
-              ReportWriter(fileManager: fileManager).rewriteIfPossible(jobID: job.id, jobRepository: jobRepository)
-        else { return }
-        // An unacknowledged write can safely be repeated without blocking another job.
-        try? jobRepository.finishRecoveryReports(jobID: job.id)
+        guard job.summaryMarkdownPath != nil || job.summaryJSONPath != nil else { return }
+        try? ReportWriter(fileManager: fileManager).rewriteReports(jobID: job.id, jobRepository: jobRepository)
     }
 
     private func replayPortableReceipt(_ attempt: ImportCopyAttempt) -> Bool {
@@ -207,14 +204,19 @@ public struct RecoveryService {
                     return .requiresFileReview(.unconfirmedCopyAt(attempt.destination))
                 }
                 return .unverifiedDestination(removedStaging: false)
-            } catch {
-                return unavailableDirectory(directory)
+            } catch SDImportError.fileSystemError(_, _, let code) where code == EACCES || code == EPERM {
+                guard let denied = directoryDenyingTraversal(at: directory) else { return .unavailable }
+                return .inaccessibleRecoveryFolder(denied)
             }
         }
-        guard let current = ImportCopyDirectoryIdentity(at: directory) else { return unavailableDirectory(directory) }
-        guard recorded.matches(current) else { return .unavailable }
-        guard let parent = OpenImportDestination(at: directory, identity: current) else {
-            return unavailableDirectory(directory)
+        let parent: OpenImportDestination
+        do {
+            guard let current = try ImportCopyDirectoryIdentity(reading: directory), recorded.matches(current),
+                  let opened = try OpenImportDestination(opening: directory, identity: current) else { return .unavailable }
+            parent = opened
+        } catch SDImportError.fileSystemError(_, _, let code) where code == EACCES || code == EPERM {
+            // A folder may deny reading its attributes even though it allows traversal.
+            return .inaccessibleRecoveryFolder(directoryDenyingTraversal(at: directory) ?? directory)
         }
         defer { withExtendedLifetime(parent) {} }
 
@@ -255,17 +257,15 @@ public struct RecoveryService {
         return .retry(removedStaging: try removeOwnedStaging(attempt))
     }
 
-    /// A denied ancestor also makes every directory below it look inaccessible.
-    /// Walk up to the directory whose search permission the user needs to restore.
-    private func unavailableDirectory(_ directory: URL) -> CopyRecoveryDisposition {
+    private func directoryDenyingTraversal(at directory: URL) -> URL? {
         var candidate = directory
-        var disposition = CopyRecoveryDisposition.unavailable
+        var denied: URL?
         while access(candidate.path, X_OK) == -1, errno == EACCES || errno == EPERM {
-            disposition = .inaccessibleRecoveryFolder(candidate)
+            denied = candidate
             guard candidate.path != "/" else { break }
             candidate.deleteLastPathComponent()
         }
-        return disposition
+        return denied
     }
 
     private func inspectRollback(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> CopyRecoveryDisposition? {
