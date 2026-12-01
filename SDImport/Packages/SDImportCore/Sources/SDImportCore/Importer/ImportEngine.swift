@@ -136,6 +136,9 @@ public struct ImportEngine {
         let recovery = try RecoveryService(
             fileManager: fileManager, jobRepository: jobRepository, portableReceiptsEnabled: portableReceiptsEnabled
         ).recoverJobWhileLocked(jobID: jobID)
+        if let folder = recovery.inaccessibleRecoveryFolder {
+            throw SDImportError.recoveryFolderUnavailable(folder)
+        }
         if let unavailableFileID = recovery.unavailableFileID {
             throw SDImportError.missingDestinationDirectory(unavailableFileID)
         }
@@ -307,6 +310,12 @@ public struct ImportEngine {
                 needsDestinationReview: true
             )
             throw reason
+        }
+
+        func finishWithCleanupWarning(_ warning: SDImportError) throws -> Never {
+            try? jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
+            reportWriter.rewriteIfPossible(jobID: jobID, jobRepository: jobRepository)
+            throw warning
         }
 
         refreshPortableFingerprints()
@@ -748,8 +757,7 @@ public struct ImportEngine {
                 } catch SDImportError.sourceVolumeUnavailable {
                     try cancelImport(currentFileID: fileID, reason: .sourceVolumeUnavailable)
                 } catch let warning as SDImportError where warning.isCopyCleanupWarning {
-                    try jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
-                    throw warning
+                    try finishWithCleanupWarning(warning)
                 } catch SDImportError.reviewedDestinationChanged where reviewedDestinations != nil {
                     try stopForPlanChange()
                 } catch SDImportError.reviewedSourceChanged {
@@ -787,15 +795,17 @@ public struct ImportEngine {
                         throw SDImportError.missingDestinationDirectory(fileID)
                     }
                     if !cancelledAfterPublishing {
-                        let info = try CopyEngine.fileInfo(at: published.destination, directoryFD: directoryFD)
-                        let verifiedIdentity = info.map { published.staged?.matches($0) == true } == true
                         do {
+                            let info = try CopyEngine.fileInfo(at: published.destination, directoryFD: directoryFD)
+                            let verifiedIdentity = info.map { published.staged?.matches($0) == true } == true
                             let verifiedBytes = try published.reservedDestination == nil
                                 || CopyEngine.publishedFileMatches(published, directoryFD: directoryFD, shouldCancel: {
                                     Task.isCancelled || (openDestination != nil && shouldCancel())
                                 })
                             verified = verifiedIdentity && verifiedBytes
                         } catch SDImportError.cancelled where openDestination != nil {
+                            cancelledAfterPublishing = true
+                        } catch where openDestination != nil && (Task.isCancelled || shouldCancel()) {
                             cancelledAfterPublishing = true
                         }
                     }
@@ -810,6 +820,8 @@ public struct ImportEngine {
                     } else {
                         try jobRepository.rejectUnverifiedCopy(published, needsDestinationReview: requiresReviewedDestinations)
                     }
+                } catch let warning as SDImportError where warning.isCopyCleanupWarning {
+                    try finishWithCleanupWarning(warning)
                 } catch {
                     // Keep the journal for recovery when verification or bookkeeping cannot finish.
                     try? jobRepository.refreshImportTotals(jobID: jobID, finalStatus: .failed)
@@ -980,13 +992,19 @@ public struct ImportEngine {
         } catch {
             // A pinned directory also makes cleanup safe when its original path moves.
             let mayClean = directoryFD != AT_FDCWD || attempt.destinationIsAccessible()
-            let reason = error as? SDImportError
-            let invalidated = reason == .reviewedDestinationChanged || reason == .cancelled || reason == .sourceVolumeUnavailable
-            if attempt.reservedDestination != nil, reason == .reviewedSourceChanged || invalidated {
-                try rollBackVisibleCopy(attempt, written: attempt.staged ?? interruptedDirectCopy, directoryFD: directoryFD)
+            if attempt.reservedDestination != nil {
+                let reason = error as? SDImportError
+                let invalidated = reason == .reviewedSourceChanged || reason == .reviewedDestinationChanged
+                    || reason == .sourceVolumeUnavailable
+                // A blocked transfer can return an I/O error before the next cancellation poll.
+                let cancelled = reason == .cancelled || Task.isCancelled || shouldCancel()
+                if invalidated || cancelled {
+                    try rollBackVisibleCopy(attempt, written: attempt.staged ?? interruptedDirectCopy, directoryFD: directoryFD)
+                    if cancelled && !invalidated { throw SDImportError.cancelled }
+                }
                 throw error
             }
-            if mayClean, attempt.reservedDestination == nil {
+            if mayClean {
                 try removeOwnedCopy(at: attempt.staging, identity: attempt.stagingIdentity, directoryFD: directoryFD)
                 try jobRepository.discardCopyAttempt(attempt)
             }
@@ -999,18 +1017,32 @@ public struct ImportEngine {
         // Recovery must know the user's decision before the first reread, rename, or removal.
         var rollback = attempt
         rollback.rollbackRequested = true
-        try jobRepository.markCopyStaged(rollback)
+        let usedMarker = try jobRepository.recordCopyRollback(rollback)
+        let cleanupWarning: SDImportError?
         do {
             try CopyEngine.rollBackCopy(
                 at: attempt.destination, written: written, directoryFD: directoryFD, recoveryID: attempt.id
             )
+            cleanupWarning = nil
         } catch let warning as SDImportError where warning.isCopyCleanupWarning {
-            try jobRepository.rejectUnverifiedCopy(
-                rollback, needsDestinationReview: true, fileError: warning.localizedDescription
-            )
-            throw warning
+            cleanupWarning = warning
         }
-        try jobRepository.discardCopyAttempt(rollback)
+        do {
+            if usedMarker {
+                // Retry once after filesystem cleanup. Startup can retry under the same job lock.
+                _ = try jobRepository.recoverCopyRollback(rollback)
+            }
+            if let cleanupWarning {
+                try jobRepository.rejectUnverifiedCopy(rollback, needsDestinationReview: true, cleanupWarning: cleanupWarning)
+            } else {
+                try jobRepository.discardCopyAttempt(rollback)
+            }
+        } catch {
+            if let cleanupWarning { throw cleanupWarning }
+            // The journal or its local marker still records the rollback for recovery.
+            throw SDImportError.cleanupHistoryPending
+        }
+        if let cleanupWarning { throw cleanupWarning }
     }
 
     private func removeOwnedCopy(at url: URL, identity: ImportCopyFileIdentity?, directoryFD: Int32) throws {

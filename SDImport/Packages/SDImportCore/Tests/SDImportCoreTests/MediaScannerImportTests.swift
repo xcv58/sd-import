@@ -321,6 +321,83 @@ struct MediaScannerImportTests {
         case unreadableOutput, cannotCreateRecoveryFolder
     }
 
+    private func denyAccess(_ permissions: String, under folder: URL) throws {
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = ["+a", "user:\(NSUserName()) deny \(permissions)", folder.path]
+        try chmod.run()
+        chmod.waitUntilExit()
+        try #require(chmod.terminationStatus == 0)
+    }
+
+    @Test("a busy SQLite writer cannot turn a cancelled copy into a successful import after restart",
+          arguments: [false, true])
+    func preservesCancellationWithBusyDatabase(retainsFile: Bool) throws {
+        let fixture = try Fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.rootURL) }
+        let source = fixture.mountURL.appendingPathComponent("LOCKED.MOV")
+        let chunk = 64 * 1024
+        let original = Data(repeating: 7, count: 3 * chunk)
+        try fixture.writeFile(source, bytes: original)
+        let jobID = "cancel-during-writer-lock"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID))
+        let file = try #require(try fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        let output = URL(fileURLWithPath: try #require(file.plannedDestinationPath))
+        if retainsFile {
+            let folder = output.deletingLastPathComponent()
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try denyAccess("add_subdirectory", under: folder)
+        }
+
+        let engine = ImportEngine(jobRepository: fixture.jobRepository, dedupeRepository: fixture.dedupeRepository,
+                                  copyEngine: CopyEngine(chunkSize: chunk, canRenameExclusively: { _ in false }))
+        var configuration = Configuration()
+        configuration.allowsUnsafeTransactions = true
+        let writer = try DatabaseQueue(path: fixture.pool.path, configuration: configuration)
+        var held = false
+        defer { if held { try? writer.writeWithoutTransaction { try $0.rollback() } } }
+        do {
+            _ = try engine.importFiles(jobID: jobID, shouldCancel: {
+                if held { return true }
+                guard (try? fixture.jobRepository.copyAttempts(jobID: jobID).first?.staged) != nil else { return false }
+                do {
+                    try writer.writeWithoutTransaction { try $0.beginTransaction(.immediate) }
+                    held = true
+                } catch { Issue.record("Could not hold the competing SQLite transaction: \(error)") }
+                return held
+            })
+            Issue.record("Expected the import to stop at cancellation")
+        } catch {
+            let expected: SDImportError = retainsFile ? .partialCopyMayRemain(output) : .cleanupHistoryPending
+            #expect(error as? SDImportError == expected)
+        }
+        try #require(held)
+        let attempt = try #require(try fixture.jobRepository.copyAttempts(jobID: jobID).first)
+        #expect(attempt.rollbackRequested != true)
+        #expect(fm.fileExists(atPath: output.path) == retainsFile)
+        if retainsFile { #expect(try Data(contentsOf: output) == original) }
+        try writer.writeWithoutTransaction { try $0.rollback() }
+        held = false
+
+        let restartedPool = try DatabasePool(path: fixture.pool.path)
+        let restarted = JobRepository(pool: restartedPool)
+        let recovery = RecoveryService(jobRepository: restarted)
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
+        let recovered = try #require(try restarted.fetchJobFiles(jobID: jobID).first)
+        #expect(recovered.copyStatus == (retainsFile ? .failed : .pending))
+        if retainsFile {
+            #expect(recovered.error == SDImportError.partialCopyMayRemain(output).localizedDescription)
+            #expect(try restarted.isUnverifiedDestination(output))
+        }
+        #expect(try !DedupeRepository(pool: restartedPool).contains(attempt.fingerprint))
+        #expect(try restarted.copyAttempts(jobID: jobID).isEmpty)
+        let lockDirectory = URL(fileURLWithPath: restartedPool.path).resolvingSymlinksInPath().appendingPathExtension("import-locks")
+        #expect(try !fm.contentsOfDirectory(atPath: lockDirectory.path).contains { $0.contains(attempt.id.uuidString) })
+        #expect(try Data(contentsOf: source) == original)
+    }
+
     @Test("cancellation reports a retained file and recovery never imports it",
           arguments: CleanupRestriction.allCases)
     func reportsRetainedCopyAfterCancellation(_ restriction: CleanupRestriction) throws {
@@ -340,12 +417,7 @@ struct MediaScannerImportTests {
 
         // Apply a fixed ACL before the import. The destination remains writable in both cases.
         let deny = restriction == .unreadableOutput ? "read,file_inherit,only_inherit" : "add_subdirectory"
-        let chmod = Process()
-        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
-        chmod.arguments = ["+a", "user:\(NSUserName()) deny \(deny)", folder.path]
-        try chmod.run()
-        chmod.waitUntilExit()
-        try #require(chmod.terminationStatus == 0)
+        try denyAccess(deny, under: folder)
 
         let observer = CancellationJournalObserver()
         fixture.pool.add(transactionObserver: observer)
@@ -376,6 +448,17 @@ struct MediaScannerImportTests {
         let size = try fm.attributesOfItem(atPath: output.path)[.size] as? NSNumber
         #expect(size?.intValue == expectedSize)
 
+        // History's Original Report is available as soon as the import returns.
+        let job = try #require(try fixture.jobRepository.fetchJob(id: jobID))
+        let json = URL(fileURLWithPath: try #require(job.summaryJSONPath))
+        let markdown = URL(fileURLWithPath: try #require(job.summaryMarkdownPath))
+        let reportedFile = try #require(ImportReportLoader().loadJSON(from: json).files.first)
+        #expect(reportedFile.copyStatus == .failed)
+        #expect(reportedFile.error == warning.localizedDescription)
+        let text = try String(contentsOf: markdown, encoding: .utf8)
+        #expect(text.contains("- failed: `1`"))
+        #expect(text.contains(warning.localizedDescription))
+
         let recovery = RecoveryService(jobRepository: fixture.jobRepository)
         _ = try recovery.recoverInterruptedImports()
         #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
@@ -392,6 +475,142 @@ struct MediaScannerImportTests {
         #expect(try !fixture.dedupeRepository.contains(fingerprint))
         let rescan = try fixture.scanner.scan(fixture.scanRequest(jobID: "rescan-cancel-permission"))
         #expect(rescan.knownFiles == 0)
+    }
+
+    @Test("cancellation during a failing write reconciles every byte written under the final name",
+          arguments: [false, true])
+    func cancelsDirectCopyDuringWriteError(replaceOutput: Bool) throws {
+        let fixture = try Fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.rootURL) }
+        let chunk = 64 * 1024
+        let source = fixture.mountURL.appendingPathComponent("CLIP.MOV")
+        let original = Data(repeating: 1, count: 3 * chunk)
+        let replacement = Data("other file".utf8)
+        try fixture.writeFile(source, bytes: original)
+        let jobID = "cancel-during-write-error"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID))
+        let row = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        let output = URL(fileURLWithPath: try #require(row.plannedDestinationPath))
+        var writes = 0
+        var cancelled = false
+        let copy = CopyEngine(chunkSize: chunk, canRenameExclusively: { _ in false }, writeBytes: { fd, buffer, count in
+            writes += 1
+            if writes == 1 { return Darwin.write(fd, buffer, count) }
+            if writes == 2 { return Darwin.write(fd, buffer, 17) }
+            if replaceOutput {
+                do { try replacement.write(to: output, options: .atomic) }
+                catch { Issue.record("Could not replace the output: \(error)") }
+            }
+            // The transfer has received Cancel. The pending write returns an error before the loop can poll.
+            cancelled = true
+            errno = EIO
+            return -1
+        })
+        let engine = ImportEngine(jobRepository: fixture.jobRepository, dedupeRepository: fixture.dedupeRepository, copyEngine: copy)
+        let expected: SDImportError = replaceOutput ? .partialCopyMayRemain(output) : .cancelled
+        #expect(throws: expected) {
+            try engine.importFiles(jobID: jobID, shouldCancel: { cancelled })
+        }
+        #expect(writes == 3)
+        #expect(try Data(contentsOf: source) == original)
+        #expect(try !fixture.jobRepository.hasUnresolvedCopies(jobID: jobID))
+        #expect(try RecoveryService(jobRepository: fixture.jobRepository).recoverInterruptedImports().recoveredJobs == 0)
+        let stored = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        if replaceOutput {
+            #expect(try Data(contentsOf: output) == replacement)
+            #expect(stored.copyStatus == .failed)
+            #expect(stored.error == expected.localizedDescription)
+            #expect(try fixture.jobRepository.isUnverifiedDestination(output))
+        } else {
+            #expect(!fm.fileExists(atPath: output.path))
+            #expect(stored.copyStatus == .pending)
+            #expect(try fixture.jobRepository.fetchJob(id: jobID)?.status == .cancelled)
+        }
+    }
+
+    @Test("cleanup uses the pinned directory to report and quarantine a retained file after a rename")
+    func reportsRetainedCopyInRenamedFolder() throws {
+        let fixture = try Fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.rootURL) }
+        let source = fixture.mountURL.appendingPathComponent("CLIP.MOV")
+        let original = Data(repeating: 1, count: 3 * 64 * 1024)
+        try fixture.writeFile(source, bytes: original)
+        let jobID = "cancel-in-renamed-folder"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID))
+        let row = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        let output = URL(fileURLWithPath: try #require(row.plannedDestinationPath))
+        let folder = output.deletingLastPathComponent()
+        let moved = folder.deletingLastPathComponent().appendingPathComponent("Moved")
+        let retained = moved.appendingPathComponent(output.lastPathComponent)
+        let engine = ImportEngine(
+            jobRepository: fixture.jobRepository, dedupeRepository: fixture.dedupeRepository,
+            copyEngine: CopyEngine(chunkSize: 64 * 1024, canRenameExclusively: { _ in false })
+        )
+        var renamed = false
+        let warning = try #require(throws: SDImportError.self) {
+            try engine.importFiles(jobID: jobID, shouldCancel: {
+                if renamed { return true }
+                guard (try? fixture.jobRepository.copyAttempts(jobID: jobID).first?.staged) != nil else { return false }
+                do {
+                    try fm.moveItem(at: folder, to: moved)
+                    // Keep the file under its public name by denying the read needed for safe deletion.
+                    try fm.setAttributes([.posixPermissions: 0o200], ofItemAtPath: retained.path)
+                    renamed = true
+                } catch { Issue.record("Could not prepare the renamed output: \(error)") }
+                return renamed
+            })
+        }
+        #expect(renamed)
+        guard case .partialCopyMayRemain(let reported) = warning else {
+            Issue.record("Expected the retained-file warning, received \(warning)")
+            return
+        }
+        #expect(reported.lastPathComponent == retained.lastPathComponent)
+        #expect(ImportCopyDirectoryIdentity(at: moved)?.matches(at: reported.deletingLastPathComponent()) == true)
+        #expect(!fm.fileExists(atPath: output.path))
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: retained.path)
+        #expect(try Data(contentsOf: retained) == original)
+        let stored = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        #expect(stored.copyStatus == .failed)
+        #expect(stored.error == warning.localizedDescription)
+        #expect(try fixture.jobRepository.isUnverifiedDestination(retained))
+    }
+
+    @Test("cancellation observed after a verification read fails preserves the file with a warning")
+    func cancelsAfterVerificationReadError() throws {
+        let fixture = try Fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.rootURL) }
+        let source = fixture.mountURL.appendingPathComponent("CLIP.MOV")
+        try fixture.writeFile(source, bytes: Data("movie".utf8))
+        let jobID = "cancel-on-verification-error"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID))
+        let row = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        let output = URL(fileURLWithPath: try #require(row.plannedDestinationPath))
+        let warning = SDImportError.partialCopyMayRemain(output)
+        let engine = ImportEngine(
+            jobRepository: fixture.jobRepository, dedupeRepository: fixture.dedupeRepository,
+            copyEngine: CopyEngine(canRenameExclusively: { _ in false })
+        )
+        var verificationStarted = false
+        #expect(throws: warning) {
+            try engine.importFiles(jobID: jobID, shouldCancel: {
+                if verificationStarted { return true }
+                if (try? fixture.jobRepository.copyAttempts(jobID: jobID).first?.staged) != nil {
+                    do {
+                        try fm.setAttributes([.posixPermissions: 0o200], ofItemAtPath: output.path)
+                        verificationStarted = true
+                    } catch { Issue.record("Could not make this output unreadable: \(error)") }
+                }
+                return false
+            })
+        }
+        let stored = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+        #expect(stored.copyStatus == .failed)
+        #expect(stored.error == warning.localizedDescription)
+        #expect(try !fixture.jobRepository.hasUnresolvedCopies(jobID: jobID))
     }
 
     private func checkDirectCopyCancellation(reviewedFolders: Bool, duringVerification: Bool, change: OutputChange) throws {
@@ -3131,6 +3350,7 @@ struct MediaScannerImportTests {
 
     enum RecoveryCheckpoint: CaseIterable {
         case published, recordedRollback, legacyEmptyFolder, legacyClaimedFile, legacyRemovedFile, symlinkInsteadOfFolder
+        case inaccessibleClaimedFile, inaccessibleRemovedFile
     }
 
     @Test("recovery honors both journaled cancellation and the older recovery directory",
@@ -3164,17 +3384,21 @@ struct MediaScannerImportTests {
         )
         attempt.staged = staged
         attempt.reservedDestination = staged.identity
-        attempt.rollbackRequested = checkpoint == .recordedRollback ? true : nil
+        if checkpoint == .recordedRollback || checkpoint == .inaccessibleClaimedFile {
+            attempt.rollbackRequested = true
+        }
         try fixture.jobRepository.markCopyStaged(attempt)
 
         let claimed = attempt.claimedDestination
         let recoveryFolder = claimed.deletingLastPathComponent()
+        let removedFile = checkpoint == .legacyRemovedFile || checkpoint == .inaccessibleRemovedFile
+        let claimedFile = checkpoint == .legacyClaimedFile || checkpoint == .inaccessibleClaimedFile
         switch checkpoint {
-        case .legacyEmptyFolder, .legacyRemovedFile:
+        case .legacyEmptyFolder, .legacyRemovedFile, .inaccessibleRemovedFile:
             // A crash on either side of claim/removal can leave this empty directory.
             try fm.createDirectory(at: recoveryFolder, withIntermediateDirectories: false)
-            if checkpoint == .legacyRemovedFile { try fm.removeItem(at: attempt.destination) }
-        case .legacyClaimedFile:
+            if removedFile { try fm.removeItem(at: attempt.destination) }
+        case .legacyClaimedFile, .inaccessibleClaimedFile:
             let saved = directory.appendingPathComponent("saved.mov")
             try fm.moveItem(at: attempt.destination, to: saved)
             try displaced.write(to: attempt.destination)
@@ -3186,11 +3410,27 @@ struct MediaScannerImportTests {
         case .published, .recordedRollback:
             break
         }
-        if checkpoint != .legacyRemovedFile { #expect(try CopyEngine.publishedFileMatches(attempt)) }
+        if !removedFile { #expect(try CopyEngine.publishedFileMatches(attempt)) }
 
         let observer = CancellationJournalObserver()
         if checkpoint == .legacyEmptyFolder { fixture.pool.add(transactionObserver: observer) }
         let recovery = RecoveryService(jobRepository: fixture.jobRepository)
+        if checkpoint == .inaccessibleClaimedFile || checkpoint == .inaccessibleRemovedFile {
+            try #require(chmod(recoveryFolder.path, 0) == 0)
+            defer { _ = chmod(recoveryFolder.path, 0o700) }
+            let warning = SDImportError.recoveryFolderUnavailable(recoveryFolder)
+            for _ in 0..<2 {
+                let result = try recovery.recoverInterruptedImports()
+                #expect(result.recoveredJobs == 0)
+                #expect(result.inaccessibleRecoveryFolder == recoveryFolder)
+                let pending = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+                #expect(pending.copyStatus == .pending)
+                #expect(pending.error == warning.localizedDescription)
+                #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).first?.id == attempt.id)
+                #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
+            }
+            #expect(throws: warning) { try fixture.importEngine.importFiles(jobID: jobID) }
+        }
         #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
         if checkpoint == .legacyEmptyFolder {
             #expect(observer.recoveryFolderExistedAtRollbackCommit)
@@ -3209,18 +3449,19 @@ struct MediaScannerImportTests {
             }
             return
         }
-        if checkpoint == .legacyRemovedFile {
+        if removedFile {
             #expect(!fm.fileExists(atPath: recoveryFolder.path))
             #expect(recovered.copyStatus == .pending)
+            #expect(recovered.error == "interrupted import")
             #expect(try fixture.importEngine.importFiles(jobID: jobID).importedFiles == 1)
             return
         }
         #expect(recovered.copyStatus == .failed)
-        let warning = checkpoint == .legacyClaimedFile ? SDImportError.copyPreservedAt(claimed) : .partialCopyMayRemain(attempt.destination)
+        let warning = claimedFile ? SDImportError.copyPreservedAt(claimed) : .partialCopyMayRemain(attempt.destination)
         #expect(recovered.error == warning.localizedDescription)
         #expect(try fixture.jobRepository.needsDestinationReview(jobID: jobID))
         #expect(try fixture.jobRepository.isUnverifiedDestination(attempt.destination))
-        if checkpoint == .legacyClaimedFile {
+        if claimedFile {
             #expect(try Data(contentsOf: claimed) == displaced)
         } else {
             #expect(!fm.fileExists(atPath: recoveryFolder.path))

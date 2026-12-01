@@ -428,10 +428,13 @@ public struct JobRepository {
         )
     }
 
+    private var importLockDirectory: URL {
+        URL(fileURLWithPath: pool.path).resolvingSymlinksInPath().appendingPathExtension("import-locks")
+    }
+
     // Keep the lock inode in place so every process opens the same lock.
     public func withImportLock<T>(jobID: String, _ operation: () throws -> T) throws -> T? {
-        let database = URL(fileURLWithPath: pool.path).resolvingSymlinksInPath()
-        let directory = database.appendingPathExtension("import-locks")
+        let directory = importLockDirectory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let key = SHA256.hash(data: Data(jobID.utf8)).map { String(format: "%02x", $0) }.joined()
         let path = directory.appendingPathComponent(key).path
@@ -487,8 +490,42 @@ public struct JobRepository {
         }
     }
 
-    func discardCopyAttempt(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool = false) throws {
+    private func rollbackMarker(for attempt: ImportCopyAttempt) -> URL {
+        importLockDirectory.appendingPathComponent("rollback-" + attempt.id.uuidString)
+    }
+
+    /// Returns true when the cancellation had to be saved outside SQLite.
+    func recordCopyRollback(_ rollback: ImportCopyAttempt) throws -> Bool {
+        do {
+            try markCopyStaged(rollback)
+            return false
+        } catch {
+            // The per-job lock directory is local to this database and already exists.
+            // An active SQLite writer or destination permissions cannot block this marker.
+            try Data().write(to: rollbackMarker(for: rollback), options: .atomic)
+            return true
+        }
+    }
+
+    func recoverCopyRollback(_ attempt: ImportCopyAttempt) throws -> ImportCopyAttempt {
+        let marker = rollbackMarker(for: attempt)
+        guard try CopyEngine.fileInfo(at: marker) != nil else { return attempt }
+        var rollback = attempt
+        rollback.rollbackRequested = true
+        // Leave the marker until SQLite owns the decision, including across another crash.
+        try markCopyStaged(rollback)
+        try FileManager.default.removeItem(at: marker)
+        return rollback
+    }
+
+    func discardCopyAttempt(
+        _ attempt: ImportCopyAttempt, needsDestinationReview: Bool = false, clearPendingError: Bool = false
+    ) throws {
         try pool.write { db in
+            if clearPendingError {
+                try db.execute(sql: "UPDATE job_files SET error = NULL WHERE id = ? AND copy_status = ?",
+                               arguments: [attempt.fileID, CopyStatus.pending.databaseValue])
+            }
             if needsDestinationReview {
                 try db.execute(
                     sql: "UPDATE jobs SET needs_destination_review = 1 WHERE job_id = ?",
@@ -499,12 +536,23 @@ public struct JobRepository {
         }
     }
 
-    func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool, fileError: String? = nil) throws {
+    func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool, cleanupWarning: SDImportError? = nil) throws {
         try pool.write { db in
-            if let fileError {
+            if let cleanupWarning {
                 try Self.writeFileCopyStatus(
-                    id: attempt.fileID, status: .failed, finalDestinationPath: nil, error: fileError,
+                    id: attempt.fileID, status: .failed, finalDestinationPath: nil, error: cleanupWarning.localizedDescription,
                     decision: nil, knownSource: nil, completedAt: Date(), db: db
+                )
+                if let retained = cleanupWarning.retainedCopyLocation {
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO unverified_copy_paths (key) VALUES (?)",
+                        arguments: [ConflictResolver.destinationKey(retained)]
+                    )
+                }
+            } else {
+                try db.execute(
+                    sql: "UPDATE job_files SET error = NULL WHERE id = ? AND copy_status = 'PENDING'",
+                    arguments: [attempt.fileID]
                 )
             }
             try db.execute(

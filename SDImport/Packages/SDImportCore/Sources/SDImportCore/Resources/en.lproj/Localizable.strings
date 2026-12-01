@@ -671,4 +671,6 @@
 "Include" = "Include";
 "A file was preserved during cleanup. You can find it at %@." = "A file was preserved during cleanup. You can find it at %@.";
 "A partial file may remain at %@." = "A partial file may remain at %@.";
+"Cleanup could not inspect the recovery folder at %@. Restore access and try again." = "Cleanup could not inspect the recovery folder at %@. Restore access and try again.";
+"Copy cleanup finished. SD Import will retry updating History." = "Copy cleanup finished. SD Import will retry updating History.";
 "Import cancelled. %@" = "Import cancelled. %@";

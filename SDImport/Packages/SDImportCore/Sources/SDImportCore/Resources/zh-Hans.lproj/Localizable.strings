@@ -671,4 +671,6 @@
 "Include" = "包括";
 "A file was preserved during cleanup. You can find it at %@." = "清理时保留了一个文件。文件位置为 %@。";
 "A partial file may remain at %@." = "在 %@ 可能留有一个不完整的文件。";
+"Cleanup could not inspect the recovery folder at %@. Restore access and try again." = "清理时无法检查位于 %@ 的恢复文件夹。请恢复访问权限后重试。";
+"Copy cleanup finished. SD Import will retry updating History." = "副本清理已完成。SD Import 将再次尝试更新历史记录。";
 "Import cancelled. %@" = "导入已取消。%@";

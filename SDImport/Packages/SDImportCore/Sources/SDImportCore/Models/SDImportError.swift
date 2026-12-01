@@ -18,6 +18,8 @@ public enum SDImportError: Error, Equatable, Sendable {
     case copySizeMismatch(expected: Int64, actual: Int64)
     case copyPreservedAt(URL)
     case partialCopyMayRemain(URL)
+    case recoveryFolderUnavailable(URL)
+    case cleanupHistoryPending
     case jobNotFound(String)
     case invalidArgument(String)
     case fileSystemError(operation: String, path: String, code: Int32)
@@ -25,8 +27,15 @@ public enum SDImportError: Error, Equatable, Sendable {
 
     public var isCopyCleanupWarning: Bool {
         switch self {
-        case .copyPreservedAt, .partialCopyMayRemain: true
-        default: false
+        case .recoveryFolderUnavailable, .cleanupHistoryPending: true
+        default: retainedCopyLocation != nil
+        }
+    }
+
+    var retainedCopyLocation: URL? {
+        switch self {
+        case .copyPreservedAt(let url), .partialCopyMayRemain(let url): url
+        default: nil
         }
     }
 }
@@ -66,6 +75,10 @@ extension SDImportError: LocalizedError {
             L10n.tr("A file was preserved during cleanup. You can find it at \(url.path).")
         case .partialCopyMayRemain(let url):
             L10n.tr("A partial file may remain at \(url.path).")
+        case .recoveryFolderUnavailable(let url):
+            L10n.tr("Cleanup could not inspect the recovery folder at \(url.path). Restore access and try again.")
+        case .cleanupHistoryPending:
+            L10n.tr("Copy cleanup finished. SD Import will retry updating History.")
         case .jobNotFound(let id):
             L10n.tr("Import job not found: \(id)")
         case .invalidArgument(let message):

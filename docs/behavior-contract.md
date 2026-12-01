@@ -203,9 +203,10 @@ Rules:
 - When the destination supports exclusive rename, copy to a `.part` file in the final destination directory and publish it atomically.
 - Preserve source modification dates when practical.
 - Verify copied byte size before finalizing.
-- On a destination that requires writing directly to the final filename, create the file exclusively. If the user cancels during writing or verification, remove it only after verifying its identity and the bytes written. Preserve edited or replaced files and previously completed copies.
-- Record the decision to roll back before cleanup begins. After an interruption, recovery honors that decision even when the file contains all the expected bytes. For older attempts, the attempt's recovery folder is evidence that cleanup started, even when the folder is empty.
-- If cleanup cannot verify or remove an output, show its location in the import error and in History so the user can inspect it. Keep the file out of import history's list of successful copies and out of the dedupe ledger.
+- On a destination that requires writing directly to the final filename, create the file exclusively. If the user cancels during writing or verification, including when a transfer error occurs at the same time, remove it only after verifying its identity and the bytes written. Preserve edited or replaced files and previously completed copies.
+- Record the decision to roll back before cleanup begins, including when another writer holds the import database. After an interruption, recovery honors that decision even when the file contains all the expected bytes. For older attempts, the attempt's recovery folder is evidence that cleanup started, even when the folder is empty.
+- If cleanup cannot verify or remove an output, show its current location in the import error, History, and the saved JSON and Markdown reports. Keep the file out of import history's list of successful copies and out of the dedupe ledger.
+- If recovery cannot inspect its folder, identify that folder and keep the attempt available for retry when access is restored.
 - If a card disconnects during cleanup, show both the disconnection and the retained-file location in the import error and the Scan Both receipt. Hovering over a truncated History warning shows its full text, including the path.
 - If another program replaces a file during cleanup and its original name cannot be restored safely, keep the file in an SD Import Recovery folder and report its path.
 - On copy failure, remove the active `.part` file when possible.

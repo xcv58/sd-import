@@ -69,6 +69,7 @@ public struct CopyEngine {
     private let fileManager: FileManager
     private let chunkSize: Int
     private let sourceDirectory: CopySourceDirectory?
+    private let writeBytes: (Int32, UnsafeRawPointer, Int) -> Int
     let canRenameExclusively: (URL) -> Bool?
 
     public init(
@@ -84,12 +85,14 @@ public struct CopyEngine {
         fileManager: FileManager = .default,
         chunkSize: Int = 16 * 1024 * 1024,
         sourceDirectory: CopySourceDirectory? = nil,
-        canRenameExclusively: @escaping (URL) -> Bool?
+        canRenameExclusively: @escaping (URL) -> Bool?,
+        writeBytes: @escaping (Int32, UnsafeRawPointer, Int) -> Int = { Darwin.write($0, $1, $2) }
     ) {
         self.fileManager = fileManager
         self.chunkSize = chunkSize
         self.sourceDirectory = sourceDirectory
         self.canRenameExclusively = canRenameExclusively
+        self.writeBytes = writeBytes
     }
 
     public func copyFile(
@@ -254,13 +257,25 @@ public struct CopyEngine {
             if try removeUnchangedCopy(at: destination, written: written, directoryFD: directoryFD, recoveryID: recoveryID) {
                 return
             }
-        } catch SDImportError.copyPreservedAt(let url) {
-            throw SDImportError.copyPreservedAt(url)
+        } catch let warning as SDImportError where warning.isCopyCleanupWarning {
+            throw warning
         } catch {
             // A filesystem error can leave the original name in place, even if verification never started.
-            throw SDImportError.partialCopyMayRemain(destination)
         }
-        throw SDImportError.partialCopyMayRemain(destination)
+        throw SDImportError.partialCopyMayRemain(currentLocation(of: destination, directoryFD: directoryFD))
+    }
+
+    private static func currentLocation(of file: URL, directoryFD: Int32) -> URL {
+        guard directoryFD != AT_FDCWD else { return file }
+        // Keep the user's spelling if it still reaches the pinned folder (including via a symlink).
+        var held = stat()
+        var named = stat()
+        if fstat(directoryFD, &held) == 0, stat(file.deletingLastPathComponent().path, &named) == 0,
+           named.st_dev == held.st_dev, named.st_ino == held.st_ino { return file }
+        var path = [UInt8](repeating: 0, count: Int(PATH_MAX))
+        guard fcntl(directoryFD, F_GETPATH, &path) == 0 else { return file }
+        let folder = URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }, as: UTF8.self), isDirectory: true)
+        return folder.appendingPathComponent(file.lastPathComponent, isDirectory: false)
     }
 
     static func removeUnchangedCopy(
@@ -314,10 +329,7 @@ public struct CopyEngine {
         if linkat(recoveryFD, name, directoryFD, name, 0) == 0, unlinkat(recoveryFD, name, 0) == 0 {
             return false
         }
-        var path = [UInt8](repeating: 0, count: Int(PATH_MAX))
-        let folder = fcntl(recoveryFD, F_GETPATH, &path) == 0
-            ? URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }, as: UTF8.self)) : recoveryURL
-        throw SDImportError.copyPreservedAt(folder.appendingPathComponent(name))
+        throw SDImportError.copyPreservedAt(currentLocation(of: recoveryURL.appendingPathComponent(name), directoryFD: recoveryFD))
     }
 
     static func publishedFileMatches(
@@ -525,14 +537,15 @@ public struct CopyEngine {
 
             var written = 0
             while written < bytesRead {
-                let bytesWritten = write(outputFD, buffer.advanced(by: written), bytesRead - written)
-                if bytesWritten < 0 {
-                    if errno == EINTR {
-                        continue
-                    }
-                    throw SDImportError.fileSystemError(operation: "write", path: destinationPath, code: errno)
+                let start = buffer.advanced(by: written)
+                let count = writeBytes(outputFD, start, bytesRead - written)
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else {
+                    throw SDImportError.fileSystemError(operation: "write", path: destinationPath, code: count == 0 ? EIO : errno)
                 }
-                written += bytesWritten
+                digest.update(bufferPointer: UnsafeRawBufferPointer(start: start, count: count))
+                bytesWritten += Int64(count)
+                written += count
             }
 
             if !hasAllocatedData {
@@ -542,8 +555,6 @@ public struct CopyEngine {
                 }
                 hasAllocatedData = true
             }
-            digest.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: bytesRead))
-            bytesWritten += Int64(bytesRead)
             onChunk?(bytesRead)
         }
         if let initialSource, let currentSource = try reviewedSourceInfo(),

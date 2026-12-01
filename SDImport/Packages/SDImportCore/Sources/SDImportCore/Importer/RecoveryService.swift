@@ -4,10 +4,12 @@ import Foundation
 public struct RecoverySummary: Hashable, Codable, Sendable {
     public let recoveredJobs: Int
     public let removedPartFiles: Int
+    public let inaccessibleRecoveryFolder: URL?
 
-    public init(recoveredJobs: Int, removedPartFiles: Int) {
+    public init(recoveredJobs: Int, removedPartFiles: Int, inaccessibleRecoveryFolder: URL? = nil) {
         self.recoveredJobs = recoveredJobs
         self.removedPartFiles = removedPartFiles
+        self.inaccessibleRecoveryFolder = inaccessibleRecoveryFolder
     }
 }
 
@@ -30,17 +32,23 @@ public struct RecoveryService {
         var removedPartFiles = 0
 
         var recoveredJobs = 0
+        var inaccessibleRecoveryFolder: URL?
         for job in interruptedJobs {
             guard let outcome = try jobRepository.withImportLock(jobID: job.id, {
                 try recoverJobWhileLocked(jobID: job.id)
             }), outcome.recovered else {
                 continue
             }
-            recoveredJobs += 1
+            if let folder = outcome.inaccessibleRecoveryFolder {
+                inaccessibleRecoveryFolder = inaccessibleRecoveryFolder ?? folder
+            } else {
+                recoveredJobs += 1
+            }
             removedPartFiles += outcome.removedPartFiles
         }
 
-        return RecoverySummary(recoveredJobs: recoveredJobs, removedPartFiles: removedPartFiles)
+        return RecoverySummary(recoveredJobs: recoveredJobs, removedPartFiles: removedPartFiles,
+                               inaccessibleRecoveryFolder: inaccessibleRecoveryFolder)
     }
 
     public func recoverInterruptedImport(
@@ -64,6 +72,7 @@ public struct RecoveryService {
         var recovered = false
         var removedPartFiles = 0
         var unavailableFileID: Int64?
+        var inaccessibleRecoveryFolder: URL?
         var needsReview = false
         var resumedReviewedCopy = false
         var portableReceiptPending = false
@@ -78,7 +87,8 @@ public struct RecoveryService {
         guard !attempts.isEmpty || (attemptIDs == nil && job.status == .importing) else { return outcome }
         outcome.recovered = job.status == .importing || attempts.contains { $0.localCopyCommitted != true }
 
-        for attempt in attempts {
+        for stored in attempts {
+            let attempt = try jobRepository.recoverCopyRollback(stored)
             if attempt.localCopyCommitted == true {
                 if !replayPortableReceipt(attempt) { outcome.portableReceiptPending = true }
                 continue
@@ -94,10 +104,17 @@ public struct RecoveryService {
             switch disposition {
             case .unavailable:
                 outcome.unavailableFileID = attempt.fileID
+            case .inaccessibleRecoveryFolder(let folder):
+                outcome.inaccessibleRecoveryFolder = outcome.inaccessibleRecoveryFolder ?? folder
+                outcome.unavailableFileID = attempt.fileID
+                try jobRepository.updateFileCopyStatus(
+                    id: attempt.fileID, status: .pending,
+                    error: SDImportError.recoveryFolderUnavailable(folder).localizedDescription, completedAt: nil
+                )
             case .preservedDuringCleanup(let warning):
                 outcome.needsReview = true
                 try jobRepository.rejectUnverifiedCopy(
-                    attempt, needsDestinationReview: true, fileError: warning.localizedDescription
+                    attempt, needsDestinationReview: true, cleanupWarning: warning
                 )
             case .unverifiedDestination(let removedStaging):
                 outcome.removedPartFiles += removedStaging ? 1 : 0
@@ -114,7 +131,7 @@ public struct RecoveryService {
                 outcome.removedPartFiles += removedStaging ? 1 : 0
                 let reviewRequired = attempt.requiresDestinationReview == true
                 outcome.needsReview = outcome.needsReview || reviewRequired
-                try jobRepository.discardCopyAttempt(attempt, needsDestinationReview: reviewRequired)
+                try jobRepository.discardCopyAttempt(attempt, needsDestinationReview: reviewRequired, clearPendingError: true)
             }
         }
 
@@ -152,6 +169,7 @@ public struct RecoveryService {
 
     private enum CopyRecoveryDisposition {
         case unavailable
+        case inaccessibleRecoveryFolder(URL)
         case preservedDuringCleanup(SDImportError)
         case unverifiedDestination(removedStaging: Bool)
         case published
@@ -202,11 +220,16 @@ public struct RecoveryService {
 
     private func inspectRollback(_ attempt: ImportCopyAttempt, directoryFD: Int32) throws -> CopyRecoveryDisposition? {
         let name = ImportCopyAttempt.recoveryDirectoryName(for: attempt.id)
+        let folder = attempt.claimedDestination.deletingLastPathComponent()
         let recoveryFD = openat(directoryFD, name, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if recoveryFD >= 0 {
             defer { close(recoveryFD) }
-            if try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil {
-                return .preservedDuringCleanup(.copyPreservedAt(attempt.claimedDestination))
+            do {
+                if try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil {
+                    return .preservedDuringCleanup(.copyPreservedAt(attempt.claimedDestination))
+                }
+            } catch {
+                return .inaccessibleRecoveryFolder(folder)
             }
             // Older versions created this folder before moving the public file. Persist that
             // evidence before removing the folder in case recovery itself is interrupted.
@@ -219,8 +242,7 @@ public struct RecoveryService {
         } else {
             let code = errno
             guard code == ENOENT || code == ENOTDIR || code == ELOOP else {
-                throw SDImportError.fileSystemError(operation: "open recovery directory",
-                                                    path: attempt.claimedDestination.deletingLastPathComponent().path, code: code)
+                return .inaccessibleRecoveryFolder(folder)
             }
             guard attempt.rollbackRequested == true else { return nil }
         }

@@ -40,12 +40,12 @@ public struct ReportWriter {
     func rewriteIfPossible(jobID: String, jobRepository: JobRepository) {
         guard
             let job = try? jobRepository.fetchJob(id: jobID),
-            let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath
+            let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath,
+            let files = try? jobRepository.fetchJobFiles(jobID: jobID)
         else {
             return
         }
 
-        let files = (try? jobRepository.fetchJobFiles(jobID: jobID)) ?? []
         let summary = ScanSummary(
             jobID: job.id,
             mountPath: job.mountPath,
@@ -119,6 +119,16 @@ public struct ReportWriter {
         }
 
         lines.append("")
+        let failedFiles = files.filter { $0.copyStatus == .failed }
+        if !failedFiles.isEmpty {
+            lines.append("## Failed Files")
+            lines.append("")
+            for file in failedFiles {
+                let detail = file.error.map { " — \($0)" } ?? ""
+                lines.append("- `\(file.sourcePath)`\(detail)")
+            }
+            lines.append("")
+        }
         lines.append("## Conflicts")
         lines.append("")
 

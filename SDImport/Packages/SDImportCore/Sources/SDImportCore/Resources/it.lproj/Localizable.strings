@@ -671,4 +671,6 @@
 "Include" = "Includi";
 "A file was preserved during cleanup. You can find it at %@." = "Un file è stato conservato durante la pulizia. Puoi trovarlo in %@.";
 "A partial file may remain at %@." = "Potrebbe essere rimasto un file incompleto in %@.";
+"Cleanup could not inspect the recovery folder at %@. Restore access and try again." = "Durante la pulizia non è stato possibile controllare la cartella di recupero in %@. Ripristina l’accesso e riprova.";
+"Copy cleanup finished. SD Import will retry updating History." = "La pulizia della copia è terminata. SD Import riproverà ad aggiornare la cronologia.";
 "Import cancelled. %@" = "Importazione annullata. %@";

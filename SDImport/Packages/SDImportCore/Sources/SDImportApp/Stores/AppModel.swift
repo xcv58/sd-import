@@ -1191,12 +1191,16 @@ final class AppModel: ObservableObject {
                 let repository = try Self.makeRepositories(databaseURL: databaseURL).jobRepository
                 let recovery = try RecoveryService(jobRepository: repository, portableReceiptsEnabled: portable)
                     .recoverInterruptedImports()
-                guard recovery.recoveredJobs > 0 else { return }
+                guard recovery.recoveredJobs > 0 || recovery.inaccessibleRecoveryFolder != nil else { return }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.refreshHistory()
                     if self.importAttempt == nil, self.statusMessage == L10n.tr("Ready") {
-                        self.statusMessage = L10n.tr("Recovered interrupted import")
+                        if let folder = recovery.inaccessibleRecoveryFolder {
+                            self.setLocalizedStatusMessage { Self.errorMessage(for: SDImportError.recoveryFolderUnavailable(folder)) }
+                        } else {
+                            self.statusMessage = L10n.tr("Recovered interrupted import")
+                        }
                     }
                 }
             } catch {
