@@ -669,3 +669,13 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "%@ 경로가 파일과 폴더에 모두 필요합니다. 계속하려면 볼륨 하나를 건너뛰세요.";
 "Import order" = "가져오기 순서";
 "Include" = "포함";
+"A file was preserved during cleanup. You can find it at %@." = "정리 중에 파일을 보존했습니다. 파일 위치는 %@입니다.";
+"A partial file may remain at %@." = "불완전한 파일이 %@에 남아 있을 수 있습니다.";
+"The import stopped before this file was confirmed. Review the file at %@." = "이 파일이 확인되기 전에 가져오기가 중단되었습니다. %@에 있는 파일을 확인하세요.";
+"Cleanup could not access the folder at %@. Restore access and try again." = "정리 중에 %@ 위치의 폴더에 접근할 수 없습니다. 접근 권한을 복원한 후 다시 시도하세요.";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "정리하는 동안 %@에 있는 파일의 정보를 읽을 수 없었습니다. 파일의 접근 권한을 확인한 후 다시 시도하세요.";
+"Copy cleanup finished. SD Import will retry updating History." = "복사본 정리가 완료되었습니다. SD Import에서 기록 업데이트를 다시 시도합니다.";
+"Import cancelled. %@" = "가져오기가 취소되었습니다. %@";
+"macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS가 여전히 %@에 대한 접근을 거부합니다. 폴더의 접근 권한을 변경한 후 다시 시도하세요.";
+"The import reports could not be updated. %@ SD Import will retry on the next launch." = "가져오기 보고서를 업데이트할 수 없습니다. %@ 다음에 SD Import를 실행하면 다시 시도합니다.";
+"Import History could not be updated. %@" = "가져오기 기록을 업데이트할 수 없습니다. %@";

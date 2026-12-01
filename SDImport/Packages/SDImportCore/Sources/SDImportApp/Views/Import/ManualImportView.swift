@@ -156,9 +156,9 @@ struct ManualImportView: View {
                     )
                     if let session = model.scanBothSession, session.entry(for: result.jobID) != nil {
                         ForEach(session.entries) { entry in
-                            if let earlierResult = entry.result, earlierResult.jobID != result.jobID {
+                            if entry.hasCopyReceipt, entry.jobID != result.jobID {
                                 AppSection(session.volumeTitle(for: entry), systemImage: "externaldrive") {
-                                    ScanBothCopySummary(result: earlierResult, interruption: entry.copyInterruption)
+                                    ScanBothCopySummary(result: entry.result, interruption: entry.copyInterruption)
                                 }
                             }
                         }
@@ -192,7 +192,12 @@ struct ManualImportView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 10) {
-                        if let summary = model.currentSummary, model.needsRescan(summary.jobID) {
+                        if model.blockedRescanFolder != nil {
+                            Button(L10n.tr("Allow Access")) { model.allowRescanFolderAccess() }
+                                .buttonStyle(.borderedProminent)
+                            Button(L10n.tr("Retry")) { model.retryFailedImportOperation() }
+                                .buttonStyle(.bordered)
+                        } else if let summary = model.currentSummary, model.needsRescan(summary.jobID) {
                             Button(L10n.tr("Rescan Source")) {
                                 model.rescanSource(startingAt: summary.mountPath, recoveringJobID: summary.jobID)
                             }

@@ -312,7 +312,8 @@ struct ScanBothReviewView: View {
     }
 
     private var footer: some View {
-        let feedback = session.disconnectMessage ?? model.folderAccessFeedback?.text ?? review.blockingMessage?.text
+        let feedback = review.footerMessage(in: session, folderFeedback: model.folderAccessFeedback?.text,
+                                           rescanError: model.rescanAccessError)
         return VStack(alignment: .leading, spacing: 8) {
             if let feedback, !feedback.isEmpty {
                 AppStatusLabel(title: feedback, systemImage: "exclamationmark.triangle.fill", role: .error)
@@ -320,6 +321,10 @@ struct ScanBothReviewView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("import.scan-both.review-error")
+            }
+            if model.blockedRescanFolder != nil {
+                Button(L10n.tr("Allow Access")) { model.allowRescanFolderAccess() }
+                    .disabled(isBusy)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
@@ -421,11 +426,11 @@ private struct ScanBothVolumeReview: View {
                 Spacer(minLength: 8)
                 dispositionActions
             }
-            if let result = entry.result {
-                ScanBothCopySummary(result: result, interruption: entry.copyInterruption)
+            if entry.hasCopyReceipt {
+                ScanBothCopySummary(result: entry.result, interruption: entry.copyInterruption)
             }
             if let plan, !isDisconnected {
-                if entry.awaitsImport, entry.result == nil, plan.confirmation != nil {
+                if entry.awaitsImport, !entry.hasCopyReceipt, plan.confirmation != nil {
                     LabeledContent(
                         L10n.tr("Copy"),
                         value: L10n.tr("\(scanBothFileCount(plan.totals.copyFiles)) · \(L10n.fileSize(plan.totals.copyBytes))")
@@ -480,18 +485,20 @@ private struct ScanBothVolumeReview: View {
 }
 
 struct ScanBothCopySummary: View {
-    let result: ImportResult
+    let result: ImportResult?
     let interruption: String?
 
     var body: some View {
-        LabeledContent(L10n.tr("Copied"), value: scanBothFileCount(result.importedFiles))
-        if result.failedFiles > 0 {
-            LabeledContent(L10n.tr("Failed"), value: scanBothFileCount(result.failedFiles))
+        if let result {
+            LabeledContent(L10n.tr("Copied"), value: scanBothFileCount(result.importedFiles))
+            if result.failedFiles > 0 {
+                LabeledContent(L10n.tr("Failed"), value: scanBothFileCount(result.failedFiles))
+            }
         }
         if let interruption {
             AppStatusLabel(title: interruption, systemImage: "exclamationmark.triangle", role: .warning)
         }
-        if let warning = result.portableReceiptWarning {
+        if let result, let warning = result.portableReceiptWarning {
             AppStatusLabel(
                 title: L10n.portableReceiptWarning(warning, sizeWarning: result.portableReceiptSizeWarning),
                 systemImage: "exclamationmark.triangle", role: .warning

@@ -7,7 +7,13 @@ struct SDImportCLI {
         do {
             try run()
         } catch {
-            FileHandle.standardError.write(Data("sdimport: \(error)\n".utf8))
+            let message: String
+            if let warning = error as? SDImportError, warning.isCopyCleanupWarning {
+                message = warning.localizedDescription
+            } else {
+                message = String(describing: error)
+            }
+            FileHandle.standardError.write(Data("sdimport: \(message)\n".utf8))
             Foundation.exit(1)
         }
     }

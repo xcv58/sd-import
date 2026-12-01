@@ -62,6 +62,14 @@ public struct JobRepository {
     }
 
     public func fetchJob(id: String) throws -> ImportJob? {
+        try fetchJobForRecovery(id: id)?.job
+    }
+
+    enum RecoveryFinalization: String {
+        case totals, reports
+    }
+
+    func fetchJobForRecovery(id: String) throws -> (job: ImportJob, finalization: RecoveryFinalization?)? {
         try pool.read { db in
             guard let row = try Row.fetchOne(
                 db,
@@ -70,7 +78,8 @@ public struct JobRepository {
             ) else {
                 return nil
             }
-            return try decodeJob(row)
+            let phase: String? = row["recovery_finalization"]
+            return (try decodeJob(row), phase.flatMap(RecoveryFinalization.init(rawValue:)))
         }
     }
 
@@ -125,7 +134,7 @@ public struct JobRepository {
                 db,
                 sql: """
                 SELECT * FROM jobs
-                WHERE status = ? OR EXISTS (
+                WHERE status = ? OR recovery_finalization IS NOT NULL OR EXISTS (
                     SELECT 1 FROM import_copy_attempts AS attempt
                     JOIN job_files AS file ON file.id = attempt.file_id
                     WHERE file.job_id = jobs.job_id
@@ -334,7 +343,13 @@ public struct JobRepository {
                     conflict_files = ?,
                     status = ?,
                     completed_at = ?,
-                    needs_destination_review = COALESCE(?, needs_destination_review)
+                    needs_destination_review = COALESCE(?, needs_destination_review),
+                    recovery_finalization = CASE
+                        WHEN recovery_finalization = 'totals' THEN CASE
+                            WHEN summary_json_path IS NOT NULL OR summary_markdown_path IS NOT NULL THEN 'reports'
+                        END
+                        ELSE recovery_finalization
+                    END
                 WHERE job_id = ?
                 """,
                 arguments: [
@@ -351,6 +366,19 @@ public struct JobRepository {
                     jobID
                 ]
             )
+        }
+    }
+
+    func beginRecoveryFinalization(jobID: String) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE jobs SET recovery_finalization = 'totals' WHERE job_id = ?", arguments: [jobID])
+        }
+    }
+
+    func finishRecoveryReports(jobID: String) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE jobs SET recovery_finalization = NULL WHERE job_id = ? AND recovery_finalization = 'reports'",
+                           arguments: [jobID])
         }
     }
 
@@ -428,10 +456,13 @@ public struct JobRepository {
         )
     }
 
+    private var importLockDirectory: URL {
+        URL(fileURLWithPath: pool.path).resolvingSymlinksInPath().appendingPathExtension("import-locks")
+    }
+
     // Keep the lock inode in place so every process opens the same lock.
     public func withImportLock<T>(jobID: String, _ operation: () throws -> T) throws -> T? {
-        let database = URL(fileURLWithPath: pool.path).resolvingSymlinksInPath()
-        let directory = database.appendingPathExtension("import-locks")
+        let directory = importLockDirectory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let key = SHA256.hash(data: Data(jobID.utf8)).map { String(format: "%02x", $0) }.joined()
         let path = directory.appendingPathComponent(key).path
@@ -487,8 +518,64 @@ public struct JobRepository {
         }
     }
 
-    func discardCopyAttempt(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool = false) throws {
+    private static let rollbackMarkerPrefix = "rollback-"
+
+    private func rollbackMarker(for attempt: ImportCopyAttempt) -> URL {
+        importLockDirectory.appendingPathComponent(Self.rollbackMarkerPrefix + attempt.id.uuidString)
+    }
+
+    /// Returns true when the cancellation had to be saved outside SQLite.
+    func recordCopyRollback(_ rollback: ImportCopyAttempt) -> Bool {
+        do {
+            try markCopyStaged(rollback)
+            return false
+        } catch {
+            return (try? Data().write(to: rollbackMarker(for: rollback), options: .atomic)) != nil
+        }
+    }
+
+    func recoverCopyRollback(_ attempt: ImportCopyAttempt) throws -> ImportCopyAttempt {
+        let marker = rollbackMarker(for: attempt)
+        guard try CopyEngine.fileInfo(at: marker) != nil else { return attempt }
+        var rollback = attempt
+        rollback.rollbackRequested = true
+        // Leave the marker until SQLite owns the decision, including across another crash.
+        try markCopyStaged(rollback)
+        _ = unlink(marker.path)
+        return rollback
+    }
+
+    func removeFinishedRollbackMarkers() {
+        let directory = importLockDirectory
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        let prefix = Self.rollbackMarkerPrefix
+        let markerIDs = names.compactMap { name -> String? in
+            guard name.hasPrefix(prefix) else { return nil }
+            let id = String(name.dropFirst(prefix.count))
+            return UUID(uuidString: id)?.uuidString == id ? id : nil
+        }
+        guard !markerIDs.isEmpty else { return }
+
+        // An attempt is inserted before its marker is created. Listing first keeps a
+        // concurrently created marker out of this sweep unless its journal is visible.
+        guard let activeIDs = try? pool.read({ db in
+            try String.fetchSet(db, sql: """
+                SELECT upper(json_extract(CAST(attempt_json AS TEXT), '$.id')) FROM import_copy_attempts
+                """)
+        }) else { return }
+        for id in markerIDs where !activeIDs.contains(id) {
+            _ = unlink(directory.appendingPathComponent(prefix + id).path)
+        }
+    }
+
+    func discardCopyAttempt(
+        _ attempt: ImportCopyAttempt, needsDestinationReview: Bool = false, clearPendingError: Bool = false
+    ) throws {
         try pool.write { db in
+            if clearPendingError {
+                try db.execute(sql: "UPDATE job_files SET error = NULL WHERE id = ? AND copy_status = ?",
+                               arguments: [attempt.fileID, CopyStatus.pending.databaseValue])
+            }
             if needsDestinationReview {
                 try db.execute(
                     sql: "UPDATE jobs SET needs_destination_review = 1 WHERE job_id = ?",
@@ -499,8 +586,28 @@ public struct JobRepository {
         }
     }
 
-    func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool) throws {
+    func rejectUnverifiedCopy(_ attempt: ImportCopyAttempt, needsDestinationReview: Bool, cleanupWarning: SDImportError? = nil) throws {
         try pool.write { db in
+            if let cleanupWarning {
+                // Keep the job discoverable across a crash after the last attempt is removed.
+                try db.execute(sql: "UPDATE jobs SET recovery_finalization = 'totals' WHERE job_id = ?",
+                               arguments: [attempt.jobID])
+                try Self.writeFileCopyStatus(
+                    id: attempt.fileID, status: .failed, finalDestinationPath: nil, error: cleanupWarning.localizedDescription,
+                    decision: nil, knownSource: nil, completedAt: Date(), db: db
+                )
+                if let retained = cleanupWarning.retainedCopyLocation {
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO unverified_copy_paths (key) VALUES (?)",
+                        arguments: [ConflictResolver.destinationKey(retained)]
+                    )
+                }
+            } else {
+                try db.execute(
+                    sql: "UPDATE job_files SET error = NULL WHERE id = ? AND copy_status = 'PENDING'",
+                    arguments: [attempt.fileID]
+                )
+            }
             try db.execute(
                 sql: """
                 INSERT OR IGNORE INTO unverified_copy_paths

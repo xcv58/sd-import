@@ -50,7 +50,9 @@ struct ScanBothSession {
         var reviewNeedsAttention = false
         var confirmation: Confirmation?
         var result: ImportResult?
-        var copyInterruption: String?
+        fileprivate var renderCopyInterruption: (() -> String)?
+        var copyInterruption: String? { renderCopyInterruption?() }
+        var hasCopyReceipt: Bool { result != nil || renderCopyInterruption != nil }
 
         var summary: ScanSummary? {
             if case .complete(let summary, _, _) = state { return summary }
@@ -243,7 +245,7 @@ struct ScanBothSession {
     mutating func recordImport(_ result: ImportResult) {
         guard let index = entries.firstIndex(where: { $0.jobID == result.jobID }) else { return }
         entries[index].result = result
-        entries[index].copyInterruption = nil
+        entries[index].renderCopyInterruption = nil
         if result.failedFiles == 0 {
             entries[index].disposition = .imported
             entries[index].draft = nil
@@ -252,18 +254,20 @@ struct ScanBothSession {
     }
 
     mutating func recordInterruptedImport(
-        jobID: String, files: [JobFileRecord], message: String, includeEmptyReceipt: Bool
+        jobID: String, files: [JobFileRecord]?, message: String, render: (() -> String)? = nil, includeEmptyReceipt: Bool
     ) {
         guard let index = entries.firstIndex(where: { $0.jobID == jobID }) else { return }
-        guard includeEmptyReceipt || files.contains(where: { $0.copyStatus == .copied || $0.copyStatus == .failed }) else {
+        guard includeEmptyReceipt || files?.contains(where: { $0.copyStatus == .copied || $0.copyStatus == .failed }) == true else {
             return
         }
-        let totals = ImportReceiptTotals(files: files)
-        entries[index].result = ImportResult(
-            jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
-            failedFiles: totals.failedFiles, progressPath: nil
-        )
-        entries[index].copyInterruption = message
+        if let files {
+            let totals = ImportReceiptTotals(files: files)
+            entries[index].result = ImportResult(
+                jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
+                failedFiles: totals.failedFiles, progressPath: nil
+            )
+        }
+        entries[index].renderCopyInterruption = render ?? { message }
     }
 
     mutating func skipEntry(_ id: UUID) {
@@ -360,6 +364,7 @@ struct ActiveCopySources: Sendable {
     private let stop = OSAllocatedUnfairLock(initialState: StopEvents())
 
     var disconnectedVolume: String? { stop.withLock { $0.disconnectedVolume } }
+    var userCancelled: Bool { stop.withLock { $0.userCancelled } }
 
     init(volumes: [MountedVolume]) {
         self.volumes = volumes
@@ -478,8 +483,14 @@ private enum ImportRetryContext {
 
 private struct RescanContext: Sendable {
     let jobID: String
-    let access: [SecurityScopedResourceAccess]
+    var access: [SecurityScopedResourceAccess]
     var preparation: Insta360RescanRecovery.Preparation? = nil
+    var accessError: SDImportError?
+
+    var blockedFolder: URL? {
+        guard case .recoveryFolderUnavailable(let folder) = accessError else { return nil }
+        return folder
+    }
 }
 
 private struct SourceDeviceEjectionError: LocalizedError {
@@ -710,7 +721,15 @@ final class AppModel: ObservableObject {
         }
     }
     private var insta360RescanRecovery: Insta360RescanRecovery?
-    private var rescanContext: RescanContext?
+    private var rescanContext: RescanContext? {
+        didSet {
+            if rescanContext?.accessError == nil, folderAccessFeedbackSource == .rescan {
+                folderAccessFeedback = nil
+            }
+        }
+    }
+    var blockedRescanFolder: URL? { rescanContext?.blockedFolder }
+    var rescanAccessError: SDImportError? { rescanContext?.accessError }
     var hasInsta360RescanLensesToCopy: Bool {
         guard let insta360RescanRecovery else { return false }
         return previewRows.contains { row in
@@ -781,11 +800,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var folderAccessFeedback: RelocalizableMessage? {
         didSet {
             if folderAccessFeedback == nil {
-                folderAccessFeedbackIsScanBothCollision = false
+                folderAccessFeedbackSource = .general
             }
         }
     }
-    private var folderAccessFeedbackIsScanBothCollision = false
+    private enum FolderAccessFeedbackSource {
+        case general, rescan, scanBothCollision
+    }
+    private var folderAccessFeedbackSource = FolderAccessFeedbackSource.general
     private var statusMessageRenderer: (() -> String)?
     private var statusMessageIsBackgroundPromptFeedback = false
     private var importFailureRenderer: (() -> String)?
@@ -795,9 +817,9 @@ final class AppModel: ObservableObject {
         statusMessageRenderer = render
     }
 
-    private func showFolderAccessError(isScanBothCollision: Bool = false, _ render: @escaping () -> String) {
+    private func showFolderAccessError(source: FolderAccessFeedbackSource = .general, _ render: @escaping () -> String) {
         setLocalizedStatusMessage(render)
-        folderAccessFeedbackIsScanBothCollision = isScanBothCollision
+        folderAccessFeedbackSource = source
         folderAccessFeedback = RelocalizableMessage(statusMessage, render: render)
     }
 
@@ -901,6 +923,7 @@ final class AppModel: ObservableObject {
     private let purchaseManager: PurchaseManager
     private let scanBothMountLookup: @Sendable (MountedVolume) -> MountedVolume?
     private let destinationCapacity: DestinationSpaceChecker.CapacityProvider
+    private let makeCopyEngine: @Sendable (CopySourceDirectory?) -> CopyEngine
     private let observeCopyProgress: (@Sendable (ImportProgress) -> Void)?
     private var initialOnboardingSourcePath: String
     private var applicationSupportURL: URL?
@@ -1005,11 +1028,13 @@ final class AppModel: ObservableObject {
         startsBootstrap: Bool = true,
         scanBothMountLookup: (@Sendable (MountedVolume) -> MountedVolume?)? = nil,
         destinationCapacity: @escaping DestinationSpaceChecker.CapacityProvider = DestinationSpaceChecker.fileSystemCapacity,
+        makeCopyEngine: @escaping @Sendable (CopySourceDirectory?) -> CopyEngine = { CopyEngine(sourceDirectory: $0) },
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
     ) {
         self.purchaseManager = purchaseManager
         self.scanBothMountLookup = scanBothMountLookup ?? Self.currentPromptVolume
         self.destinationCapacity = destinationCapacity
+        self.makeCopyEngine = makeCopyEngine
         self.observeCopyProgress = observeCopyProgress
         self.defaults = defaults
         self.loginItem = loginItem
@@ -1186,12 +1211,16 @@ final class AppModel: ObservableObject {
                 let repository = try Self.makeRepositories(databaseURL: databaseURL).jobRepository
                 let recovery = try RecoveryService(jobRepository: repository, portableReceiptsEnabled: portable)
                     .recoverInterruptedImports()
-                guard recovery.recoveredJobs > 0 else { return }
+                guard recovery.recoveredJobs > 0 || recovery.accessError != nil else { return }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.refreshHistory()
                     if self.importAttempt == nil, self.statusMessage == L10n.tr("Ready") {
-                        self.statusMessage = L10n.tr("Recovered interrupted import")
+                        if let accessError = recovery.accessError {
+                            self.setLocalizedStatusMessage { Self.errorMessage(for: accessError) }
+                        } else {
+                            self.statusMessage = L10n.tr("Recovered interrupted import")
+                        }
                     }
                 }
             } catch {
@@ -1274,12 +1303,12 @@ final class AppModel: ObservableObject {
     }
 
     private func pickCardFolder(startingAt path: String) -> URL? {
-        guard let url = chooseCardFolderURL(startingAt: path),
+        guard let url = Self.chooseCardFolderURL(startingAt: path),
               retainSelectedFolderAccess(.source, url: url, persistBookmark: true) else { return nil }
         return url
     }
 
-    private func chooseCardFolderURL(startingAt path: String) -> URL? {
+    private static func chooseCardFolderURL(startingAt path: String) -> URL? {
         FilePanelPresenter.chooseDirectoryURL(
             title: L10n.tr("Choose SD Card or Source Folder"),
             initialPath: path
@@ -1624,7 +1653,6 @@ final class AppModel: ObservableObject {
         ejectedSourceVolumeCount = 0
         previewSessions = []
         clearPreviewPlanCache()
-        selectedJobFiles = []
         currentPreviewFiles = []
         knownImportedPreviewFileIDs = []
         mediaContentProfile = nil
@@ -2035,14 +2063,34 @@ final class AppModel: ObservableObject {
                 }
                 importLogger.notice("Scan cancelled")
             } catch {
+                let snapshot = recovering.flatMap {
+                    try? Self.historySnapshot(databaseURL: databaseURL, jobID: $0.jobID)
+                }
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
+                    var stillDeniedFolder: URL?
+                    if case SDImportError.recoveryFolderUnavailable(let folder) = error {
+                        self.rescanContext?.accessError = .recoveryFolderUnavailable(folder)
+                        if recovering?.blockedFolder?.standardizedFileURL == folder.standardizedFileURL {
+                            stillDeniedFolder = folder
+                        }
+                    } else if case SDImportError.recoveryFileUnavailable(let file) = error {
+                        self.rescanContext?.accessError = .recoveryFileUnavailable(file)
+                    }
+                    if let recovering, let snapshot {
+                        self.updateHistoryAfterInterruption(jobID: recovering.jobID, jobs: snapshot.jobs, files: snapshot.files)
+                    }
                     self.currentSummary = nil
                     self.previewSessions = []
                     self.currentPreviewFiles = []
                     self.knownImportedPreviewFileIDs = []
                     self.clearPreviewPlanCache()
-                    let render: () -> String = { L10n.tr("Scan failed: \(Self.errorMessage(for: error))") }
+                    let render: () -> String = {
+                        if let stillDeniedFolder {
+                            return L10n.tr("macOS still denies access to \(stillDeniedFolder.path). Change the folder’s permissions and try again.")
+                        }
+                        return L10n.tr("Scan failed: \(Self.errorMessage(for: error))")
+                    }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
                     self.finishScanAttempt(
@@ -2074,7 +2122,9 @@ final class AppModel: ObservableObject {
         if let previous, event != .scanSucceeded {
             singleScanMount = nil
             scanBothSession = previous
-            if let failureRenderer { showFolderAccessError(failureRenderer) }
+            if let failureRenderer {
+                showFolderAccessError(source: rescanAccessError == nil ? .general : .rescan, failureRenderer)
+            }
             finishImportAttempt(id, event: .recover(hasScannedJob: true))
         } else {
             finishImportAttempt(id, event: event, failureRenderer: failureRenderer)
@@ -2847,7 +2897,7 @@ final class AppModel: ObservableObject {
                     let engine = ImportEngine(
                         jobRepository: repositories.jobRepository,
                         dedupeRepository: repositories.dedupeRepository,
-                        copyEngine: CopyEngine(sourceDirectory: sourceDirectory),
+                        copyEngine: self.makeCopyEngine(sourceDirectory),
                         destinationSpaceChecker: DestinationSpaceChecker(capacityProvider: destinationCapacity),
                         portableReceiptsEnabled: portableImportReceiptsEnabled,
                         reviewedInsta360RescanMembers: reviewedInsta360RescanMembers,
@@ -2967,7 +3017,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                     }
                     self.useOriginalInsta360Folders = false
@@ -2983,7 +3033,7 @@ final class AppModel: ObservableObject {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     self.validatePaths()
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         self.refreshScanBothReviewHistory(files: snapshot.files)
                         self.currentPreviewFiles = snapshot.files
                         self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: Self.errorMessage(for: error))
@@ -3033,7 +3083,7 @@ final class AppModel: ObservableObject {
                         self.invalidateScansAtUnmount(expectedSource.mountURL)
                     }
                     if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
                         if self.currentSummary?.jobID == jobID {
                             self.currentPreviewFiles = snapshot.files
                         } else {
@@ -3056,23 +3106,34 @@ final class AppModel: ObservableObject {
                 }
                 importLogger.notice("Import cancelled jobID=\(jobID, privacy: .private)")
             } catch {
-                let snapshot = isScanBothImport ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
+                let cleanupWarning = (error as? SDImportError).flatMap { $0.isCopyCleanupWarning ? $0 : nil }
+                let snapshot = isScanBothImport || cleanupWarning != nil
+                    ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     self.jobsRequiringRescan.insert(jobID)
                     self.currentImportReceipt = nil
                     self.importProgress = nil
                     let failedOperation = self.activeImportOperation ?? .copy
-                    let render: () -> String = { L10n.tr("Import failed: \(Self.errorMessage(for: error))") }
+                    let cancelledWithCleanupWarning = cleanupWarning != nil && copySources.userCancelled
+                    let render: () -> String = {
+                        let detail = Self.errorMessage(for: error)
+                        return cancelledWithCleanupWarning
+                            ? L10n.tr("Import cancelled. \(detail)")
+                            : L10n.tr("Import failed: \(detail)")
+                    }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
-                    if let snapshot {
-                        self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
-                        self.recordScanBothInterruption(jobID: jobID, files: snapshot.files, message: message)
-                    }
                     self.finishImportAttempt(
                         attemptID, event: .failed(operation: failedOperation, message: message),
-                        failureRenderer: render
+                        failureRenderer: render, cleanupWarning: cleanupWarning
+                    )
+                    if let snapshot {
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                    }
+                    self.scanBothSession?.recordInterruptedImport(
+                        jobID: jobID, files: snapshot?.files, message: self.statusMessage,
+                        render: self.statusMessageRenderer, includeEmptyReceipt: cleanupWarning != nil
                     )
                 }
                 importLogger.error("Import failed errorType=\(String(describing: type(of: error)), privacy: .public)")
@@ -3080,9 +3141,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func updateHistoryAfterInterruptedCopy(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
+    private func updateHistoryAfterInterruption(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
         self.jobs = jobs
         guard selectedJobID == jobID else { return }
+        historyRefreshTask?.cancel()
+        historyRefreshTask = nil
+        isHistoryLoading = false
         historyDetailTask?.cancel()
         historyDetailTask = nil
         selectedJobFiles = files
@@ -3123,6 +3187,7 @@ final class AppModel: ObservableObject {
         retryContext: ImportRetryContext? = nil
     ) -> UUID {
         let attempt = ImportWorkspaceAttempt(operation: operation)
+        rescanContext?.accessError = nil
         activeImportRetryContext = retryContext
         failedImportRetryContext = nil
         importAttempt = attempt
@@ -3133,17 +3198,21 @@ final class AppModel: ObservableObject {
     private func finishImportAttempt(
         _ id: UUID,
         event: ImportWorkspaceEvent,
-        failureRenderer: (() -> String)? = nil
+        failureRenderer: (() -> String)? = nil,
+        cleanupWarning: SDImportError? = nil
     ) {
         guard let attempt = importAttempt, attempt.accepts(id) else { return }
         if let volume = activeCopySources?.disconnectedVolume {
             isRunningScanBothImports = false
-            let render = { Self.importDisconnectedMessage(volume) }
-            let message = render()
+            let render = {
+                let reason = Self.importDisconnectedMessage(volume)
+                guard let cleanupWarning else { return reason }
+                return reason + "\n" + Self.errorMessage(for: cleanupWarning)
+            }
             folderAccessFeedback = nil
-            statusMessage = message
+            setLocalizedStatusMessage(render)
             failedImportRetryContext = activeImportRetryContext
-            transitionImportWorkspace(.failed(operation: .copy, message: message), failureRenderer: render)
+            transitionImportWorkspace(.failed(operation: .copy, message: statusMessage), failureRenderer: render)
         } else {
             if event != .completed {
                 isRunningScanBothImports = false
@@ -3185,6 +3254,7 @@ final class AppModel: ObservableObject {
 
     func recoverImportWorkspace() {
         guard importAttempt == nil else { return }
+        rescanContext?.accessError = nil
         failedImportRetryContext = nil
         let hasReview = currentSummary != nil || isShowingScanBothResults
         transitionImportWorkspace(.recover(hasScannedJob: hasReview))
@@ -3773,7 +3843,7 @@ final class AppModel: ObservableObject {
               ) else { return true }
         let firstVolume = session.volumeTitle(for: first)
         let secondVolume = session.volumeTitle(for: second)
-        showFolderAccessError(isScanBothCollision: true) {
+        showFolderAccessError(source: .scanBothCollision) {
             L10n.tr("\(firstVolume) and \(secondVolume) both target \(filename) in the same folder. Change one volume’s Shoot name or Folder label in Customize Dates, or skip that volume.")
         }
         return false
@@ -3934,7 +4004,7 @@ final class AppModel: ObservableObject {
         }
         scanBothSession?.skipEntry(entryID)
         rebuildSharedScanBothReview()
-        if folderAccessFeedbackIsScanBothCollision {
+        if folderAccessFeedbackSource == .scanBothCollision {
             folderAccessFeedback = nil
         }
     }
@@ -4677,11 +4747,12 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
                     self.jobs = snapshot.jobs
+                    self.isHistoryLoading = false
+                    self.historyRefreshTask = nil
+                    guard self.selectedJobID == selectedJobID else { return }
                     self.selectedJobID = snapshot.selectedJobID
                     self.selectedJobFiles = []
-                    self.isHistoryLoading = false
                     self.isHistoryDetailLoading = false
-                    self.historyRefreshTask = nil
                     if let selectedJobID = snapshot.selectedJobID {
                         self.loadJobDetail(jobID: selectedJobID)
                     }
@@ -4758,14 +4829,17 @@ final class AppModel: ObservableObject {
         jobsRequiringRescan.contains(jobID)
     }
 
-    func rescanSource(startingAt path: String, recoveringJobID: String) {
+    func rescanSource(
+        startingAt path: String, recoveringJobID: String,
+        chooseDirectory: @MainActor (String) -> URL? = AppModel.chooseCardFolderURL
+    ) {
         guard !isWorking, !isEjectingSource else { return }
         guard let databaseURL else {
             showFolderAccessError { L10n.tr("Database is not ready") }
             return
         }
         guard confirmLeavingScanBothResults(actionTitle: L10n.tr("Start New Scan")),
-              let url = chooseCardFolderURL(startingAt: path) else { return }
+              let url = chooseDirectory(path) else { return }
         // Keep the current source bookmark until the rescan is ready to start.
         let sourceAccess = SecurityScopedResourceAccess(url: url)
         defer { withExtendedLifetime(sourceAccess) {} }
@@ -4777,6 +4851,29 @@ final class AppModel: ObservableObject {
         resetImportDraftFromDefaults()
         selection = .import
         startScan(at: chosenPath, databaseURL: databaseURL, recovering: recovering)
+    }
+
+    private static func chooseRescanFolderAccess(_ folder: URL) -> SecurityScopedResourceAccess? {
+        FilePanelPresenter.chooseDirectoryURL(
+            title: L10n.tr("Allow Access to \(folder.lastPathComponent)"),
+            initialPath: folder.path,
+            prompt: L10n.tr("Allow Access")
+        ).map { SecurityScopedResourceAccess(url: $0) }
+    }
+
+    func allowRescanFolderAccess(
+        chooseFolder: @MainActor (URL) -> SecurityScopedResourceAccess? = AppModel.chooseRescanFolderAccess
+    ) {
+        guard !isWorking, !isEjectingSource, let databaseURL,
+              var context = rescanContext, let folder = context.blockedFolder,
+              let grant = chooseFolder(folder) else { return }
+        guard Self.isSameOrDescendant(folder, of: grant.url) else {
+            showFolderAccessError(source: .rescan) { L10n.tr("Choose \(folder.path) to restore access.") }
+            return
+        }
+        context.access.removeAll { $0.url.standardizedFileURL == grant.url.standardizedFileURL }
+        context.access.append(grant)
+        startScan(at: cardPath, databaseURL: databaseURL, recovering: context)
     }
 
     private func prepareRescan(_ jobID: String, sourcePath: String) -> RescanContext? {
@@ -4842,15 +4939,10 @@ final class AppModel: ObservableObject {
 
         for (suggested, folders) in missingFolders.sorted(by: { $0.key.path < $1.key.path }) {
             guard !folders.allSatisfy(canVerifyCopies(in:)) else { continue }
-            guard let url = FilePanelPresenter.chooseDirectoryURL(
-                title: L10n.tr("Allow Access to \(suggested.lastPathComponent)"),
-                initialPath: suggested.path,
-                prompt: L10n.tr("Allow Access")
-            ) else { return nil }
-            let grant = SecurityScopedResourceAccess(url: url)
-            guard grant.isActive, folders.allSatisfy({ Self.isSameOrDescendant($0, of: url) }) else {
+            guard let grant = Self.chooseRescanFolderAccess(suggested) else { return nil }
+            guard grant.isActive, folders.allSatisfy({ Self.isSameOrDescendant($0, of: grant.url) }) else {
                 let destination = suggested.path
-                showFolderAccessError { L10n.tr("Choose \(destination) to restore access.") }
+                showFolderAccessError(source: .rescan) { L10n.tr("Choose \(destination) to restore access.") }
                 return nil
             }
             access.append(grant)
@@ -5427,6 +5519,7 @@ final class AppModel: ObservableObject {
             backgroundPromptLastError: backgroundPromptEffectiveError,
             historyRetention: historyRetention.diagnosticsTitle,
             statusMessage: statusMessage,
+            recoveryFolder: folderAccessFeedback.flatMap { L10n.folderInAccessCorrection($0.text) } ?? blockedRescanFolder,
             setupError: setupError,
             crashReportDirectory: crashReportDirectory.path,
             recentCrashReports: recentCrashReports.map(DiagnosticsCrashReportSummary.init(candidate:)),

@@ -37,15 +37,13 @@ public struct ReportWriter {
         return ReportPaths(jsonURL: jsonURL, markdownURL: markdownURL)
     }
 
-    func rewriteIfPossible(jobID: String, jobRepository: JobRepository) {
-        guard
-            let job = try? jobRepository.fetchJob(id: jobID),
-            let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath
-        else {
-            return
+    func rewriteReports(jobID: String, jobRepository: JobRepository) throws {
+        guard let (job, finalization) = try jobRepository.fetchJobForRecovery(id: jobID) else {
+            throw SDImportError.jobNotFound(jobID)
         }
+        guard let reportPath = job.summaryMarkdownPath ?? job.summaryJSONPath else { return }
+        let files = try jobRepository.fetchJobFiles(jobID: jobID)
 
-        let files = (try? jobRepository.fetchJobFiles(jobID: jobID)) ?? []
         let summary = ScanSummary(
             jobID: job.id,
             mountPath: job.mountPath,
@@ -59,7 +57,11 @@ public struct ReportWriter {
             conflictFiles: job.conflictFiles
         )
         let baseURL = URL(fileURLWithPath: reportPath, isDirectory: false).deletingPathExtension()
-        _ = try? writeReport(summary: summary, files: files, baseURL: baseURL)
+        _ = try writeReport(summary: summary, files: files, baseURL: baseURL)
+        if finalization == .reports {
+            // If the acknowledgment fails, startup can rewrite both reports safely.
+            try? jobRepository.finishRecoveryReports(jobID: jobID)
+        }
     }
 
     private func markdown(summary: ScanSummary, files: [JobFileRecord]) -> String {
@@ -85,11 +87,11 @@ public struct ReportWriter {
 
         for unit in reportUnits(files: files) where unit.contains(where: { $0.decision == .new }) {
             if unit.count == 1, let file = unit.first {
-                lines.append("- `\(file.sourcePath)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(file.copyStatus.databaseValue))")
+                lines.append("- `\(file.sourcePath)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(copyStatusDetail(file)))")
             } else {
                 lines.append("- Insta360 recording (\(unit.count) companion files)")
                 for file in unit {
-                    lines.append("  - `\(file.filename)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(file.copyStatus.databaseValue))")
+                    lines.append("  - `\(file.filename)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(copyStatusDetail(file)))")
                 }
             }
         }
@@ -119,6 +121,16 @@ public struct ReportWriter {
         }
 
         lines.append("")
+        let failedFiles = files.filter { $0.copyStatus == .failed }
+        if !failedFiles.isEmpty {
+            lines.append("## Failed Files")
+            lines.append("")
+            for file in failedFiles {
+                let detail = file.error.map { " — \($0)" } ?? ""
+                lines.append("- `\(file.sourcePath)`\(detail)")
+            }
+            lines.append("")
+        }
         lines.append("## Conflicts")
         lines.append("")
 
@@ -147,6 +159,12 @@ public struct ReportWriter {
 
     private func reportUnits(files: [JobFileRecord]) -> [[JobFileRecord]] {
         RecordingPresentation.units(files: files).map(\.files)
+    }
+
+    private func copyStatusDetail(_ file: JobFileRecord) -> String {
+        let status = file.copyStatus.databaseValue
+        guard file.decision == .new, file.copyStatus == .pending, let reason = file.error else { return status }
+        return "\(status) — \(L10n.storedMessage(reason))"
     }
 
     private static func bytes(_ value: Int64) -> String {

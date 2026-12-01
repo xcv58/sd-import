@@ -66,6 +66,15 @@ struct ScanBothReview {
         mediaSelection == .videosOnly ? .footageBackup : .singleLibrary
     }
 
+    func footerMessage(in session: ScanBothSession, folderFeedback: String?, rescanError: SDImportError?) -> String? {
+        let disconnect = session.disconnectMessage
+        if let rescanError {
+            let access = folderFeedback ?? rescanError.localizedDescription
+            return [disconnect, access].compactMap { $0 }.joined(separator: "\n")
+        }
+        return disconnect ?? folderFeedback ?? blockingMessage?.text
+    }
+
     func queuedEntries(in session: ScanBothSession) -> [ScanBothSession.Entry] {
         session.entries.filter {
             $0.awaitsImport && !session.isDisconnected($0) && (volumes[$0.id]?.totals.copyFiles ?? 0) > 0

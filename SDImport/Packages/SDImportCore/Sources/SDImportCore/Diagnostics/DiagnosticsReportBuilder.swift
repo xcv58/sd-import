@@ -22,6 +22,7 @@ public struct DiagnosticsReportSnapshot: Sendable {
     public let backgroundPromptLastError: String?
     public let historyRetention: String
     public let statusMessage: String
+    public let recoveryFolder: URL?
     public let setupError: String?
     public let crashReportDirectory: String
     public let recentCrashReports: [DiagnosticsCrashReportSummary]
@@ -50,6 +51,7 @@ public struct DiagnosticsReportSnapshot: Sendable {
         backgroundPromptLastError: String?,
         historyRetention: String,
         statusMessage: String,
+        recoveryFolder: URL? = nil,
         setupError: String?,
         crashReportDirectory: String,
         recentCrashReports: [DiagnosticsCrashReportSummary],
@@ -77,6 +79,7 @@ public struct DiagnosticsReportSnapshot: Sendable {
         self.backgroundPromptLastError = backgroundPromptLastError
         self.historyRetention = historyRetention
         self.statusMessage = statusMessage
+        self.recoveryFolder = recoveryFolder
         self.setupError = setupError
         self.crashReportDirectory = crashReportDirectory
         self.recentCrashReports = recentCrashReports
@@ -156,6 +159,28 @@ public enum DiagnosticsReportBuilder {
         snapshot: DiagnosticsReportSnapshot,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> String {
+        // A folder shown by a picker correction may also be a configured drive or library.
+        // The active rescan can still need this folder after Copy Diagnostics changes the status.
+        let messages = [snapshot.statusMessage] + snapshot.selectedFiles.compactMap(\.error)
+        var recoveryFolders = Set(messages.compactMap(L10n.folderInAccessCorrection))
+        if let folder = snapshot.recoveryFolder { recoveryFolders.insert(folder) }
+        func pathComponents(for folder: URL) -> [[String]] {
+            // Access can be denied before the volume's case-sensitivity can be queried.
+            [folder.standardizedFileURL, folder.resolvingSymlinksInPath().standardizedFileURL].map { url in
+                url.pathComponents.map { $0.folding(options: .caseInsensitive, locale: nil) }
+            }
+        }
+        let privatePaths = Set(recoveryFolders.flatMap(pathComponents(for:)))
+        func displayPath(_ path: String) -> String {
+            if !privatePaths.isEmpty, !path.isEmpty {
+                let expanded = (path as NSString).expandingTildeInPath
+                for components in pathComponents(for: URL(fileURLWithPath: expanded, isDirectory: true)) {
+                    if privatePaths.contains(where: { components.starts(with: $0) }) { return "<redacted-path>" }
+                }
+            }
+            return redactedPath(path, homeDirectory: homeDirectory)
+        }
+
         var lines: [String] = [
             "# SD Import Diagnostics",
             "",
@@ -171,7 +196,7 @@ public enum DiagnosticsReportBuilder {
             "- background helper last launch: `\(optionalISODate(snapshot.backgroundPromptAgentLaunchedAt))`",
             "- background helper last handoff: `\(optionalISODate(snapshot.backgroundPromptLastHandoffAt))`",
             "- history retention: `\(snapshot.historyRetention)`",
-            "- status: `\(snapshot.statusMessage)`"
+            "- status: `\(exportableImportMessage(snapshot.statusMessage))`"
         ]
 
         if let lastError = snapshot.backgroundPromptLastError, !lastError.isEmpty {
@@ -186,15 +211,15 @@ public enum DiagnosticsReportBuilder {
             "",
             "## Paths",
             "",
-            "- source: `\(redactedPath(snapshot.sourcePath, homeDirectory: homeDirectory))` (\(snapshot.sourceStatus))",
-            "- photos: `\(redactedPath(snapshot.photosPath, homeDirectory: homeDirectory))` (\(snapshot.photosStatus))",
-            "- videos: `\(redactedPath(snapshot.videosPath, homeDirectory: homeDirectory))` (\(snapshot.videosStatus))",
+            "- source: `\(displayPath(snapshot.sourcePath))` (\(snapshot.sourceStatus))",
+            "- photos: `\(displayPath(snapshot.photosPath))` (\(snapshot.photosStatus))",
+            "- videos: `\(displayPath(snapshot.videosPath))` (\(snapshot.videosStatus))",
             "",
             "## Crash Reports",
             "",
             "Automatic crash upload is disabled. Local macOS crash reports are listed by type and date only.",
             "",
-            "- crash report folder: `\(redactedPath(snapshot.crashReportDirectory, homeDirectory: homeDirectory))`"
+            "- crash report folder: `\(displayPath(snapshot.crashReportDirectory))`"
         ])
 
         if snapshot.recentCrashReports.isEmpty {
@@ -243,8 +268,9 @@ public enum DiagnosticsReportBuilder {
             lines.append("| Extension | Kind | Decision | Copy Status | Size | Error |")
             lines.append("| --- | --- | --- | --- | ---: | --- |")
             for file in snapshot.selectedFiles {
+                let error = file.error.map(exportableImportMessage) ?? ""
                 lines.append(
-                    "| \(file.ext.uppercased()) | \(file.mediaKind.rawValue) | \(file.decision.databaseValue) | \(file.copyStatus.databaseValue) | \(file.size) | \(file.error ?? "") |"
+                    "| \(file.ext.uppercased()) | \(file.mediaKind.rawValue) | \(file.decision.databaseValue) | \(file.copyStatus.databaseValue) | \(file.size) | \(error) |"
                 )
             }
         }
@@ -286,6 +312,18 @@ public enum DiagnosticsReportBuilder {
             return "not recorded"
         }
         return isoString(from: date)
+    }
+
+    // Local cleanup warnings include the exact output location. A filename can
+    // contain spaces, punctuation or newlines, so omit the whole message.
+    // A folder-picker correction can place its path directly after a translated word.
+    private static func exportableImportMessage(_ message: String) -> String {
+        guard message.contains("/") else { return message }
+        if message.range(of: #"(?:^|[\s\p{P}])/"#, options: .regularExpression) != nil
+            || L10n.folderInAccessCorrection(message) != nil {
+            return "Details omitted (file path)."
+        }
+        return message
     }
 
     private static func redactedDiagnosticMessage(_ message: String, homeDirectory: URL) -> String {

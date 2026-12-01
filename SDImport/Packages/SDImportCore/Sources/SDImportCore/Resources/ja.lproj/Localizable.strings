@@ -669,3 +669,13 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "パス %@ がファイルとフォルダの両方に必要です。続行するには、いずれかのボリュームをスキップしてください。";
 "Import order" = "読み込み順";
 "Include" = "含める";
+"A file was preserved during cleanup. You can find it at %@." = "クリーンアップ時にファイルを保持しました。保存場所は %@ です。";
+"A partial file may remain at %@." = "不完全なファイルが %@ に残っている可能性があります。";
+"The import stopped before this file was confirmed. Review the file at %@." = "このファイルの確認が完了する前に読み込みが停止しました。%@ にあるファイルを確認してください。";
+"Cleanup could not access the folder at %@. Restore access and try again." = "クリーンアップ中に %@ にあるフォルダにアクセスできませんでした。アクセスを復元してから、もう一度お試しください。";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "クリーンアップ中に %@ にあるファイルの情報を読み取れませんでした。ファイルのアクセス権を確認して、もう一度お試しください。";
+"Copy cleanup finished. SD Import will retry updating History." = "コピーのクリーンアップが完了しました。SD Import は履歴の更新を再試行します。";
+"Import cancelled. %@" = "読み込みをキャンセルしました。%@";
+"macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS は %@ へのアクセスを引き続き拒否しています。フォルダのアクセス権を変更して、もう一度お試しください。";
+"The import reports could not be updated. %@ SD Import will retry on the next launch." = "読み込みレポートを更新できませんでした。%@ SD Import は次回の起動時に再試行します。";
+"Import History could not be updated. %@" = "読み込み履歴を更新できませんでした。%@";

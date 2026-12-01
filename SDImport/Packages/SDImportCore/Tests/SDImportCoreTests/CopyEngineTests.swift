@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 
@@ -105,6 +106,58 @@ struct CopyEngineTests {
         #expect(FileManager.default.fileExists(atPath: destination.path + ".part") == false)
     }
 
+    @Test("cancelling a direct copy removes only the bytes this copy wrote",
+          arguments: [false, true], [false, true])
+    func cancelsDirectCopy(duringVerification: Bool, editOutput: Bool) throws {
+        let fm = FileManager.default
+        let folder = try temporaryDirectory()
+        defer { try? fm.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("input.mov")
+        let destination = folder.appendingPathComponent("output.mov")
+        let chunkSize = 64 * 1024
+        let bytes = Data(repeating: 1, count: 3 * chunkSize)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try bytes.write(to: source)
+
+        let engine = CopyEngine(chunkSize: chunkSize, canRenameExclusively: { _ in false })
+        var cancelled = false
+        let expectedError: SDImportError = editOutput ? .partialCopyMayRemain(destination) : .cancelled
+        #expect(throws: expectedError) {
+            try engine.copyFile(
+                from: source, to: destination, expectedSize: Int64(bytes.count), modificationDate: date,
+                shouldCancel: {
+                    if cancelled { return true }
+                    guard let attrs = try? fm.attributesOfItem(atPath: destination.path) else { return false }
+                    if duringVerification {
+                        // The file date is set after the streaming loop finishes.
+                        guard (attrs[.modificationDate] as? Date) == date else { return false }
+                    } else {
+                        guard (attrs[.size] as? NSNumber)?.intValue == chunkSize else { return false }
+                    }
+                    if editOutput {
+                        do {
+                            let output = try FileHandle(forWritingTo: destination)
+                            defer { try? output.close() }
+                            try output.write(contentsOf: Data([2]))
+                        } catch {
+                            Issue.record("Could not edit fixture: \(error)")
+                        }
+                    }
+                    cancelled = true
+                    return true
+                }
+            )
+        }
+        #expect(cancelled)
+        if editOutput {
+            var expected = Data(bytes.prefix(duringVerification ? bytes.count : chunkSize))
+            expected[0] = 2
+            #expect(try Data(contentsOf: destination) == expected)
+        } else {
+            #expect(!fm.fileExists(atPath: destination.path))
+        }
+    }
+
     @Test("a copy can preserve a destination created during the transfer")
     func preservesDestinationCreatedDuringCopy() throws {
         let directory = try temporaryDirectory()
@@ -127,6 +180,57 @@ struct CopyEngineTests {
         }
         #expect(try Data(contentsOf: destination) == existing)
         #expect(!FileManager.default.fileExists(atPath: destination.path + ".part"))
+    }
+
+    enum ReplacementTiming: CaseIterable {
+        case beforeClaim, afterClaim, beforeAndAfterClaim
+    }
+
+    @Test("cleanup preserves replacements arriving before or after its claim", arguments: ReplacementTiming.allCases)
+    func preservesReplacementAtClaim(_ timing: ReplacementTiming) throws {
+        let fm = FileManager.default
+        let folder = try temporaryDirectory()
+        defer { try? fm.removeItem(at: folder) }
+        let destination = folder.appendingPathComponent("output.mov")
+        let source = folder.appendingPathComponent("input.mov")
+        let original = Data("identical bytes".utf8)
+        try original.write(to: source)
+        let written = try CopyEngine().stageFile(
+            from: source, to: destination, expectedSize: Int64(original.count), modificationDate: nil,
+            onChunk: nil, shouldCancel: { false }
+        )
+        // A different file with identical data also belongs to the user.
+        let replacement = folder.appendingPathComponent("replacement.mov")
+        try original.write(to: replacement)
+        let replacedIdentity = ImportCopyFileIdentity(try #require(try CopyEngine.fileInfo(at: replacement)))
+        let newest = Data("newest".utf8)
+        try newest.write(to: folder.appendingPathComponent("newest.mov"))
+        let identity = try #require(ImportCopyDirectoryIdentity(at: folder))
+        let opened = try #require(OpenImportDestination(at: folder, identity: identity))
+        defer { withExtendedLifetime(opened) {} }
+        do {
+            let removed = try CopyEngine.removeUnchangedCopy(at: destination, written: written, directoryFD: opened.descriptor) {
+                directoryFD, name, recoveryFD, claimedName in
+                if timing != .afterClaim { #expect(renameat(directoryFD, "replacement.mov", directoryFD, name) == 0) }
+                let result = renameat(directoryFD, name, recoveryFD, claimedName)
+                if timing != .beforeClaim { #expect(renameat(directoryFD, "newest.mov", directoryFD, name) == 0) }
+                return result
+            }
+            #expect(timing != .beforeAndAfterClaim)
+            #expect(!removed)
+            if timing == .afterClaim {
+                #expect(try Data(contentsOf: destination) == newest)
+            } else {
+                #expect(replacedIdentity.matches(try #require(try CopyEngine.fileInfo(at: destination))))
+                #expect(try Data(contentsOf: destination) == original)
+            }
+            #expect(try !fm.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("SD Import Recovery ") })
+        } catch SDImportError.copyPreservedAt(let recovered) {
+            #expect(timing == .beforeAndAfterClaim)
+            #expect(try Data(contentsOf: destination) == newest)
+            #expect(replacedIdentity.matches(try #require(try CopyEngine.fileInfo(at: recovered))))
+            #expect(try Data(contentsOf: recovered) == original)
+        }
     }
 
     @Test("a different file at the staging path cannot be published or removed")

@@ -200,10 +200,19 @@ IMG_0001-copy-2.JPG
 Rules:
 
 - Create destination directories before copying.
-- Copy to a `.part` file in the final destination directory.
+- When the destination supports exclusive rename, copy to a `.part` file in the final destination directory and publish it atomically.
 - Preserve source modification dates when practical.
 - Verify copied byte size before finalizing.
-- Atomically move the `.part` file to the final destination path.
+- On a destination that requires writing directly to the final filename, create the file exclusively. If the user cancels during writing or verification, including when a transfer error occurs at the same time, remove it only after verifying its identity and the bytes written. Preserve edited or replaced files and previously completed copies.
+- Record an unfinished attempt before a cancellable copy appears under its final name. Once the final cancellation check passes, commit the copied status and duplicate history together. If the app stops before that commit, preserve any surviving file for review and show its path, even when it contains all the expected bytes.
+- A cancellation can still clean up verified output while the database and the local rollback marker are both unwritable. Recovery recognizes rollback evidence from older attempts, including an empty recovery folder.
+- Once the database records cancellation, recovery can finish that job and process other interrupted jobs even if the local rollback marker cannot yet be deleted. A later startup retries removing the marker.
+- If cleanup cannot verify or remove an output, show its current location in the import error, History, and the saved JSON and Markdown reports. Keep the file out of import history's list of successful copies and out of the dedupe ledger.
+- If recovery cannot reach its folder because access to it or an enclosing folder is denied, identify the blocked folder in History and the saved reports. Rescan Source keeps the file pending and the warning visible in History until access returns. Exclude the pending file from the failed count.
+- If recovery stops after updating a file’s status, resume from that decision on the next launch. Bring the job totals and both saved reports up to date, including the location of any preserved file.
+- When a live cancellation records a retained file, keep the job eligible for recovery until its totals and configured reports are saved. If writing a report fails, show the reason with the retained-file warning and retry on a later launch.
+- If a card disconnects during cleanup, show both the disconnection and the retained-file location in the import error and the Scan Both receipt, even if History has no counts yet. Hovering over a truncated History warning shows its full text, including the path.
+- If another program replaces a file during cleanup and its original name cannot be restored safely, keep the file in an SD Import Recovery folder and report its path.
 - On copy failure, remove the active `.part` file when possible.
 - Insert into the dedupe ledger only after a successful copy or confirmed matching existing destination.
 
@@ -224,7 +233,10 @@ Rules:
 - A scan creates a job.
 - Import updates the same job.
 - Failed files retain per-file errors.
-- History offers Rescan Source for unfinished imports from cards and folders. Rescan checks any outstanding copy journal for the old job, then creates a new job and review. The user confirms the fresh plan before copying.
+- History offers Rescan Source for unfinished imports from cards and folders. Rescan checks outstanding copy attempts for the selected job, including attempts created by older versions. If a folder is inaccessible, show the path and stop before creating a job. Allow Access lets the user choose that folder or an enclosing directory and retry the same rescan. Cancelling the picker keeps the job available for another attempt.
+- If macOS allows traversal but denies reading a folder’s attributes, Rescan Source identifies the blocked folder. If access to that folder still fails after the user selects it, explain that its permissions need to change.
+- If the recovery folder is accessible and macOS denies reading the retained file’s attributes, identify the file in the error, History, and saved reports. Keep the copy pending until its permissions allow recovery.
+- If the user chooses the wrong folder in Allow Access, show the required path in the app and omit it from copied or exported diagnostics in every supported language, including when it is also a configured destination. Clear the correction when the user retries or chooses Back to Source.
 - Starting a new scan or changing the source asks before closing a Scan Both session with pending results. The previous results remain available if the user cancels, the new source cannot be opened, or every new volume fails to scan.
 - If a planned source volume disconnects during a copy, the app stops the operation and names the volume. Files already copied remain in History.
 - If an included volume disconnects during Scan Both review, the app names the volume and blocks Start Imports until a fresh scan.
@@ -431,7 +443,7 @@ Rules:
 5. Create a different file at the planned destination. Import uses `-copy-N`.
 6. Remove the source file after scan and before import. The job records a failed file.
 7. Restore a failed job's source file. Use Rescan Source, verify the fresh plan recognizes completed copies, and confirm any remaining copy.
-8. Cancel during a large copy. No finalized partial file is left behind. Rescan Source offers a fresh review.
+8. Cancel during a large copy. The app removes the active copy when it can verify it and complete cleanup. If a partial file may remain, the error and History identify its location. Rescan Source offers a fresh review.
 9. Crash during copy. Relaunch recovers the job and handles stale `.part` files.
 10. Prune 30-day History. Old jobs and reports are removed, but dedupe still skips known files.
 11. Insert a real SD card with background prompt enabled. One prompt appears.

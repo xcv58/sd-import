@@ -411,10 +411,12 @@ private struct HistoryFileRow: View {
                 .help(file.relativePath ?? file.sourcePath)
 
                 if let error = file.error, !error.isEmpty {
-                    Text(L10n.storedMessage(error))
+                    let message = L10n.storedMessage(error)
+                    Text(message)
                         .font(.caption)
                         .foregroundStyle(.primary)
                         .lineLimit(2)
+                        .help(message)
                 }
             }
             .accessibilityElement(children: .ignore)

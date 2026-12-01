@@ -669,3 +669,13 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "La ruta %@ se necesita como archivo y como carpeta. Omite un volumen para continuar.";
 "Import order" = "Orden de importación";
 "Include" = "Incluir";
+"A file was preserved during cleanup. You can find it at %@." = "Se conservó un archivo durante la limpieza. Puedes encontrarlo en %@.";
+"A partial file may remain at %@." = "Puede que haya quedado un archivo incompleto en %@.";
+"The import stopped before this file was confirmed. Review the file at %@." = "La importación se detuvo antes de que se confirmara este archivo. Revisa el archivo en %@.";
+"Cleanup could not access the folder at %@. Restore access and try again." = "No se pudo acceder a la carpeta en %@ durante la limpieza. Restablece el acceso y vuelve a intentarlo.";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "No se pudo leer la información del archivo situado en %@ durante la limpieza. Comprueba los permisos del archivo y vuelve a intentarlo.";
+"Copy cleanup finished. SD Import will retry updating History." = "La limpieza de la copia ha finalizado. SD Import volverá a intentar actualizar el historial.";
+"Import cancelled. %@" = "Importación cancelada. %@";
+"macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS sigue denegando el acceso a %@. Cambia los permisos de la carpeta y vuelve a intentarlo.";
+"The import reports could not be updated. %@ SD Import will retry on the next launch." = "No se pudieron actualizar los informes de importación. %@ SD Import volverá a intentarlo la próxima vez que se abra.";
+"Import History could not be updated. %@" = "No se pudo actualizar el historial de importación. %@";

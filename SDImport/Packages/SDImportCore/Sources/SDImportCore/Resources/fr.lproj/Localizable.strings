@@ -669,3 +669,13 @@
 "The path %@ is needed as both a file and a folder. Skip one volume to continue." = "Le chemin %@ est requis à la fois comme fichier et comme dossier. Ignorez un volume pour continuer.";
 "Import order" = "Ordre d’importation";
 "Include" = "Inclure";
+"A file was preserved during cleanup. You can find it at %@." = "Un fichier a été conservé pendant le nettoyage. Vous le trouverez à cet emplacement : %@.";
+"A partial file may remain at %@." = "Un fichier incomplet peut subsister à cet emplacement : %@.";
+"The import stopped before this file was confirmed. Review the file at %@." = "L’importation s’est arrêtée avant la confirmation de ce fichier. Vérifiez le fichier à l’emplacement %@.";
+"Cleanup could not access the folder at %@. Restore access and try again." = "Le nettoyage n’a pas pu accéder au dossier situé à l’emplacement %@. Rétablissez l’accès et réessayez.";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "Le nettoyage n’a pas pu lire les informations du fichier situé à l’emplacement %@. Vérifiez les autorisations du fichier et réessayez.";
+"Copy cleanup finished. SD Import will retry updating History." = "Le nettoyage de la copie est terminé. SD Import réessaiera de mettre à jour l’historique.";
+"Import cancelled. %@" = "Importation annulée. %@";
+"macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS refuse toujours l’accès à %@. Modifiez les autorisations du dossier et réessayez.";
+"The import reports could not be updated. %@ SD Import will retry on the next launch." = "Les rapports d’importation n’ont pas pu être mis à jour. %@ SD Import réessaiera au prochain lancement.";
+"Import History could not be updated. %@" = "L’historique des importations n’a pas pu être mis à jour. %@";
