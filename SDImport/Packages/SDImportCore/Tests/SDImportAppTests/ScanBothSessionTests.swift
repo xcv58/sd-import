@@ -490,6 +490,27 @@ struct ScanBothSessionTests {
         return session
     }
 
+    @Test("a disconnected card and a blocked rescan folder both appear in the shared review")
+    func showsDisconnectedCardAndBlockedFolder() throws {
+        var session = try scannedSession()
+        let review = ScanBothReview(shootName: "Camera", mediaSelection: .photosAndVideos, folderGrouping: .byDay)
+        let folder = URL(fileURLWithPath: "/Volumes/Archive/SD Import Recovery")
+        let warning = SDImportError.recoveryFolderUnavailable(folder).localizedDescription
+        let correction = L10n.tr("Choose \(folder.path) to restore access.")
+
+        #expect(review.footerMessage(in: session, folderFeedback: nil, blockedFolder: folder) == warning)
+        _ = session.noteUnmount(at: card.mountPath)
+        let disconnect = try #require(session.disconnectMessage)
+        #expect(disconnect.contains(card.name))
+        for feedback in [nil, warning, correction] {
+            let message = try #require(review.footerMessage(in: session, folderFeedback: feedback, blockedFolder: folder))
+            #expect(message.contains(disconnect))
+            #expect(message.contains(feedback ?? warning))
+            #expect(message.contains(folder.path))
+        }
+        #expect(review.footerMessage(in: session, folderFeedback: nil, blockedFolder: nil) == disconnect)
+    }
+
     private static func volume(_ name: String, disk: String, device: String = "camera", at url: URL? = nil) -> MountedVolume {
         MountedVolume(
             id: name, name: name, mountURL: url ?? URL(fileURLWithPath: "/Volumes/\(name)"),
