@@ -54,10 +54,13 @@ public struct RecoveryService {
     public func recoverInterruptedImport(
         jobID: String, preparation: Insta360RescanRecovery.Preparation? = nil
     ) throws {
-        guard try jobRepository.withImportLock(jobID: jobID, {
+        guard let selected = try jobRepository.withImportLock(jobID: jobID, {
             try recoverJobWhileLocked(jobID: jobID)
-        }) != nil else {
+        }) else {
             throw SDImportError.invalidArgument(L10n.tr("Finish the current scan or import first"))
+        }
+        if let folder = selected.inaccessibleRecoveryFolder {
+            throw SDImportError.recoveryFolderUnavailable(folder)
         }
         // Older attempts are supplemental. A busy job keeps its journal for later recovery.
         for previous in preparation?.earlierAttempts ?? [] {
@@ -111,7 +114,7 @@ public struct RecoveryService {
                     id: attempt.fileID, status: .pending,
                     error: SDImportError.recoveryFolderUnavailable(folder).localizedDescription, completedAt: nil
                 )
-            case .preservedDuringCleanup(let warning):
+            case .requiresFileReview(let warning):
                 outcome.needsReview = true
                 try jobRepository.rejectUnverifiedCopy(
                     attempt, needsDestinationReview: true, cleanupWarning: warning
@@ -170,15 +173,21 @@ public struct RecoveryService {
     private enum CopyRecoveryDisposition {
         case unavailable
         case inaccessibleRecoveryFolder(URL)
-        case preservedDuringCleanup(SDImportError)
+        case requiresFileReview(SDImportError)
         case unverifiedDestination(removedStaging: Bool)
         case published
         case retry(removedStaging: Bool)
     }
 
     private func inspectInterruptedCopy(_ attempt: ImportCopyAttempt) throws -> CopyRecoveryDisposition {
-        // Early journal entries lack the parent identity needed for safe file operations.
-        guard let recorded = attempt.destinationDirectory else { return .unverifiedDestination(removedStaging: false) }
+        // A legacy journal without a parent identity can report a visible name, but cannot
+        // establish ownership or safely open, rename or remove the entry.
+        guard let recorded = attempt.destinationDirectory else {
+            if try CopyEngine.fileInfo(at: attempt.destination) != nil {
+                return .requiresFileReview(.unconfirmedCopyAt(attempt.destination))
+            }
+            return .unverifiedDestination(removedStaging: false)
+        }
         let directory = attempt.destination.deletingLastPathComponent()
         guard let current = ImportCopyDirectoryIdentity(at: directory), recorded.matches(current),
               let parent = OpenImportDestination(at: directory, identity: current) else { return .unavailable }
@@ -189,11 +198,14 @@ public struct RecoveryService {
         }
         let final = try CopyEngine.fileInfo(at: attempt.destination, directoryFD: parent.descriptor)
         let staging = try CopyEngine.fileInfo(at: attempt.staging, directoryFD: parent.descriptor)
-        if staging == nil, let final {
+        // A complete direct or reviewed output can still have been cancelled after its last
+        // byte. Only an exclusive rename past the final cancellation check proves acceptance.
+        if final != nil, attempt.acceptedOnRename != true,
+           staging == nil || attempt.directCopyDigest != nil || attempt.reservedDestination != nil {
+            return .requiresFileReview(.unconfirmedCopyAt(attempt.destination))
+        }
+        if staging == nil, final != nil {
             if try CopyEngine.publishedFileMatches(attempt, directoryFD: parent.descriptor) {
-                if attempt.staged == nil, let date = attempt.modificationDate {
-                    try CopyEngine.restoreCopyDate(date, at: attempt.destination, identity: ImportCopyFileIdentity(final))
-                }
                 return .published
             }
 
@@ -226,7 +238,7 @@ public struct RecoveryService {
             defer { close(recoveryFD) }
             do {
                 if try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil {
-                    return .preservedDuringCleanup(.copyPreservedAt(attempt.claimedDestination))
+                    return .requiresFileReview(.copyPreservedAt(attempt.claimedDestination))
                 }
             } catch {
                 return .inaccessibleRecoveryFolder(folder)
@@ -248,7 +260,7 @@ public struct RecoveryService {
         }
 
         if try CopyEngine.fileInfo(at: attempt.destination, directoryFD: directoryFD) != nil {
-            return .preservedDuringCleanup(.partialCopyMayRemain(attempt.destination))
+            return .requiresFileReview(.partialCopyMayRemain(attempt.destination))
         }
         return .retry(removedStaging: false)
     }

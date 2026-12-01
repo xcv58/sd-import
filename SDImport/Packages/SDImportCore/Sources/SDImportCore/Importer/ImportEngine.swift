@@ -924,7 +924,6 @@ public struct ImportEngine {
         defer { withExtendedLifetime(openDestination) {} }
         var directoryFD: Int32 { openDestination?.descriptor ?? AT_FDCWD }
         attempt.destinationDirectory = identity
-        attempt.modificationDate = modificationDate
         try jobRepository.beginCopyAttempt(attempt)
         var interruptedDirectCopy: StagedImportCopy?
         do {
@@ -940,6 +939,7 @@ public struct ImportEngine {
                     }
                 )
                 attempt.stagingIdentity = attempt.staged?.identity
+                attempt.acceptedOnRename = openDestination == nil
                 try jobRepository.markCopyStaged(attempt)
                 if shouldCancel() { throw SDImportError.cancelled }
                 if directoryFD != AT_FDCWD, !attempt.destinationIsAccessible() {
@@ -950,6 +950,7 @@ public struct ImportEngine {
                     return (attempt, openDestination)
                 } catch SDImportError.fileSystemError(_, _, let code) where code == ENOTSUP || code == EOPNOTSUPP {
                     // Some volumes cannot rename without replacement. Use their exclusive create instead.
+                    attempt.acceptedOnRename = false
                     attempt.directCopyDigest = attempt.staged?.digest
                     try removeOwnedCopy(at: attempt.staging, identity: attempt.stagingIdentity, directoryFD: directoryFD)
                     attempt.stagingIdentity = nil
@@ -1014,10 +1015,11 @@ public struct ImportEngine {
     }
 
     private func rollBackVisibleCopy(_ attempt: ImportCopyAttempt, written: StagedImportCopy?, directoryFD: Int32) throws {
-        // Recovery must know the user's decision before the first reread, rename, or removal.
+        // The unfinished journal already excludes this output from automatic acceptance.
+        // Record the specific reason when possible, then try cleanup even while writes are blocked.
         var rollback = attempt
         rollback.rollbackRequested = true
-        let usedMarker = try jobRepository.recordCopyRollback(rollback)
+        let usedMarker = jobRepository.recordCopyRollback(rollback)
         let cleanupWarning: SDImportError?
         do {
             try CopyEngine.rollBackCopy(
@@ -1039,7 +1041,7 @@ public struct ImportEngine {
             }
         } catch {
             if let cleanupWarning { throw cleanupWarning }
-            // The journal or its local marker still records the rollback for recovery.
+            // Recovery can finish from the unfinished journal even without a rollback marker.
             throw SDImportError.cleanupHistoryPending
         }
         if let cleanupWarning { throw cleanupWarning }

@@ -15,7 +15,9 @@ struct ImportCopyAttempt: Codable {
     var staged: StagedImportCopy?
     var reservedDestination: ImportCopyFileIdentity?
     var directCopyDigest: Data?
-    var modificationDate: Date?
+    /// Only a plain staged copy stops accepting cancellation at its exclusive rename.
+    /// Older journals lack this evidence and must keep an uncommitted output for review.
+    var acceptedOnRename: Bool? = nil
     var portableReceipt: CopyPortableReceipt?
     var localCopyCommitted: Bool? = nil
     /// Persisted before cleanup starts so restart cannot publish a copy being rolled back.

@@ -156,9 +156,9 @@ struct ManualImportView: View {
                     )
                     if let session = model.scanBothSession, session.entry(for: result.jobID) != nil {
                         ForEach(session.entries) { entry in
-                            if let earlierResult = entry.result, earlierResult.jobID != result.jobID {
+                            if entry.hasCopyReceipt, entry.jobID != result.jobID {
                                 AppSection(session.volumeTitle(for: entry), systemImage: "externaldrive") {
-                                    ScanBothCopySummary(result: earlierResult, interruption: entry.copyInterruption)
+                                    ScanBothCopySummary(result: entry.result, interruption: entry.copyInterruption)
                                 }
                             }
                         }

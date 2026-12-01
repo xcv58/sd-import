@@ -495,15 +495,12 @@ public struct JobRepository {
     }
 
     /// Returns true when the cancellation had to be saved outside SQLite.
-    func recordCopyRollback(_ rollback: ImportCopyAttempt) throws -> Bool {
+    func recordCopyRollback(_ rollback: ImportCopyAttempt) -> Bool {
         do {
             try markCopyStaged(rollback)
             return false
         } catch {
-            // The per-job lock directory is local to this database and already exists.
-            // An active SQLite writer or destination permissions cannot block this marker.
-            try Data().write(to: rollbackMarker(for: rollback), options: .atomic)
-            return true
+            return (try? Data().write(to: rollbackMarker(for: rollback), options: .atomic)) != nil
         }
     }
 

@@ -52,6 +52,7 @@ struct ScanBothSession {
         var result: ImportResult?
         fileprivate var renderCopyInterruption: (() -> String)?
         var copyInterruption: String? { renderCopyInterruption?() }
+        var hasCopyReceipt: Bool { result != nil || renderCopyInterruption != nil }
 
         var summary: ScanSummary? {
             if case .complete(let summary, _, _) = state { return summary }
@@ -253,17 +254,19 @@ struct ScanBothSession {
     }
 
     mutating func recordInterruptedImport(
-        jobID: String, files: [JobFileRecord], message: String, render: (() -> String)? = nil, includeEmptyReceipt: Bool
+        jobID: String, files: [JobFileRecord]?, message: String, render: (() -> String)? = nil, includeEmptyReceipt: Bool
     ) {
         guard let index = entries.firstIndex(where: { $0.jobID == jobID }) else { return }
-        guard includeEmptyReceipt || files.contains(where: { $0.copyStatus == .copied || $0.copyStatus == .failed }) else {
+        guard includeEmptyReceipt || files?.contains(where: { $0.copyStatus == .copied || $0.copyStatus == .failed }) == true else {
             return
         }
-        let totals = ImportReceiptTotals(files: files)
-        entries[index].result = ImportResult(
-            jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
-            failedFiles: totals.failedFiles, progressPath: nil
-        )
+        if let files {
+            let totals = ImportReceiptTotals(files: files)
+            entries[index].result = ImportResult(
+                jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
+                failedFiles: totals.failedFiles, progressPath: nil
+            )
+        }
         entries[index].renderCopyInterruption = render ?? { message }
     }
 
@@ -3089,11 +3092,11 @@ final class AppModel: ObservableObject {
                     )
                     if let snapshot {
                         self.updateHistoryAfterInterruptedCopy(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
-                        self.scanBothSession?.recordInterruptedImport(
-                            jobID: jobID, files: snapshot.files, message: self.statusMessage,
-                            render: self.statusMessageRenderer, includeEmptyReceipt: false
-                        )
                     }
+                    self.scanBothSession?.recordInterruptedImport(
+                        jobID: jobID, files: snapshot?.files, message: self.statusMessage,
+                        render: self.statusMessageRenderer, includeEmptyReceipt: cleanupWarning != nil
+                    )
                 }
                 importLogger.error("Import failed errorType=\(String(describing: type(of: error)), privacy: .public)")
             }

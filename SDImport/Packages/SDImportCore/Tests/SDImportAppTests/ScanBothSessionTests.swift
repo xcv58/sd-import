@@ -2,6 +2,7 @@ import Foundation
 import os
 import SDImportCommerce
 @testable import SDImportCore
+import SQLite3
 import Testing
 
 @testable import SDImportApp
@@ -441,6 +442,24 @@ struct ScanBothSessionTests {
         let siblingID = session.entries[1].id
         session.skipEntry(siblingID)
         #expect(!session.hasPendingResults)
+    }
+
+    @Test("a cleanup warning keeps its volume receipt when History cannot supply counts")
+    func recordsInterruptionWithoutHistory() throws {
+        var session = try scannedSession()
+        let jobID = internalStorage.name
+        session.recordImportStarted(for: jobID)
+        session.recordInterruptedImport(jobID: jobID, files: nil, message: "Retained file", includeEmptyReceipt: true)
+        #expect(session.entries[0].hasCopyReceipt)
+        #expect(session.entries[0].copyInterruption == "Retained file")
+        #expect(session.entries[0].result == nil)
+        #expect(!session.entries[1].hasCopyReceipt)
+
+        let knownCounts = ImportResult(jobID: jobID, importedFiles: 2, skippedFiles: 1, failedFiles: 1, progressPath: nil)
+        session.recordImport(knownCounts)
+        session.recordInterruptedImport(jobID: jobID, files: nil, message: "Retained file", includeEmptyReceipt: true)
+        #expect(session.entries[0].result == knownCounts)
+        #expect(session.entries[0].copyInterruption == "Retained file")
     }
 
     @Test("a replacement Scan Both attempt needs at least one completed scan")
@@ -1501,6 +1520,8 @@ struct ScanBothSessionTests {
         case unmountDuringCopy
         case unmountDuringFirstCopy
         case unmountWithRetainedCopy
+        case unmountWithRetainedCopyAndBusyHistory
+        case unmountWithRetainedCopyAndUnreadableHistory
         case cancelDuringFirstCopy
         case destinationReplacedAfterPartialCopy
         case nestedDestinationReplacedAfterPartialCopy
@@ -1517,7 +1538,9 @@ struct ScanBothSessionTests {
           arguments: [CopyScenario.bothSucceed, .receiptAfterHistoryNavigation, .firstCopyChangesSecondPlan,
                       .destinationChangesInWorker, .destinationFillsInWorker,
                       .disconnectBeforeCopy, .unmountNotificationBeforeCopy, .unmountDuringCopy, .destinationReplacedAfterPartialCopy,
-                      .unmountDuringFirstCopy, .unmountWithRetainedCopy, .cancelDuringFirstCopy, .nestedDestinationReplacedAfterPartialCopy,
+                      .unmountDuringFirstCopy, .unmountWithRetainedCopy, .unmountWithRetainedCopyAndBusyHistory,
+                      .unmountWithRetainedCopyAndUnreadableHistory,
+                      .cancelDuringFirstCopy, .nestedDestinationReplacedAfterPartialCopy,
                       .sourceChangesInWorker, .sourceChangesInSameSecond, .sourceChangesWithPortableHistory, .knownSourceChangesBeforeStart,
                       .sourceMissingInWorker, .sourceFolderMissingBeforeStart, .sourceFolderMissingInWorker,
                       .firstVolumeDisconnectsBeforeSecond])
@@ -1541,8 +1564,10 @@ struct ScanBothSessionTests {
         let firstFile = internalFolder.appendingPathComponent("Shared.jpg")
         let laterFile = internalFolder.appendingPathComponent("ZZ-Later.jpg")
         let replacesParent = scenario == .nestedDestinationReplacedAfterPartialCopy
-        let stopsDuringFirstFile = scenario == .cancelDuringFirstCopy || scenario == .unmountDuringFirstCopy
-            || scenario == .unmountWithRetainedCopy
+        let historyIsLocked = scenario == .unmountWithRetainedCopyAndBusyHistory
+            || scenario == .unmountWithRetainedCopyAndUnreadableHistory
+        let retainsCopy = scenario == .unmountWithRetainedCopy || historyIsLocked
+        let stopsDuringFirstFile = scenario == .cancelDuringFirstCopy || scenario == .unmountDuringFirstCopy || retainsCopy
         let hasLaterFile = scenario == .unmountDuringCopy || scenario == .destinationReplacedAfterPartialCopy || replacesParent
         let testsHistoryExclusion = scenario == .sourceChangesWithPortableHistory
             || scenario == .knownSourceChangesBeforeStart || scenario == .reimportKnownFile
@@ -1633,7 +1658,7 @@ struct ScanBothSessionTests {
                 )
             },
             makeCopyEngine: { source in
-                if scenario == .unmountWithRetainedCopy {
+                if retainsCopy {
                     return CopyEngine(sourceDirectory: source, canRenameExclusively: { _ in false })
                 }
                 return CopyEngine(sourceDirectory: source)
@@ -1810,7 +1835,7 @@ struct ScanBothSessionTests {
             try Data("different data".utf8).write(to: firstFile)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: firstFile.path)
         }
-        if scenario == .unmountWithRetainedCopy {
+        if retainsCopy {
             let folder = try #require(sharedDestination)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             let chmod = Process()
@@ -1819,6 +1844,15 @@ struct ScanBothSessionTests {
             try chmod.run()
             chmod.waitUntilExit()
             try #require(chmod.terminationStatus == 0)
+        }
+        var writer: OpaquePointer?
+        let stateFolder = root.appendingPathComponent("State", isDirectory: true)
+        let historyURL = stateFolder.appendingPathComponent("state.sqlite")
+        defer {
+            if scenario == .unmountWithRetainedCopyAndUnreadableHistory {
+                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateFolder.path)
+            }
+            if let writer { sqlite3_close(writer) }
         }
         model.startScanBothImports()
         if scenario == .unmountNotificationBeforeCopy {
@@ -1829,6 +1863,19 @@ struct ScanBothSessionTests {
             let deadline = ContinuousClock.now + .seconds(5)
             while !reachedLateCopy.withLock({ $0 }), model.isWorking, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
+            }
+            if historyIsLocked {
+                let opened = sqlite3_open_v2(historyURL.path, &writer, SQLITE_OPEN_READWRITE, nil)
+                try #require(opened == SQLITE_OK)
+                let locked = sqlite3_exec(writer, "BEGIN IMMEDIATE", nil, nil, nil)
+                try #require(locked == SQLITE_OK)
+                if scenario == .unmountWithRetainedCopyAndUnreadableHistory {
+                    // Deny lookup through the parent even if SQLite still has the database file open.
+                    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: stateFolder.path)
+                    #expect(throws: (any Error).self) {
+                        try DatabasePoolFactory(databaseURL: historyURL).makeMigratedPool()
+                    }
+                }
             }
             if scenario == .cancelDuringFirstCopy {
                 model.cancelImport()
@@ -1933,7 +1980,7 @@ struct ScanBothSessionTests {
             #expect(try fm.contentsOfDirectory(atPath: folder.path) == [firstFile.lastPathComponent])
             model.returnToScanBothResults()
             #expect(model.scanBothSession?.entries[0].result?.importedFiles == 1)
-        case .unmountWithRetainedCopy:
+        case .unmountWithRetainedCopy, .unmountWithRetainedCopyAndBusyHistory, .unmountWithRetainedCopyAndUnreadableHistory:
             let folder = try #require(sharedDestination)
             let output = folder.appendingPathComponent(firstFile.lastPathComponent)
             let warning = SDImportError.partialCopyMayRemain(output).localizedDescription
@@ -1943,8 +1990,15 @@ struct ScanBothSessionTests {
             #expect(receipt.contains(warning))
             #expect(model.importFailure?.message == receipt)
             #expect(model.statusMessage == receipt)
-            #expect(after.entries[0].result?.failedFiles == 1)
+            if scenario == .unmountWithRetainedCopyAndUnreadableHistory {
+                #expect(after.entries[0].result == nil)
+            } else {
+                #expect(after.entries[0].result?.failedFiles == (historyIsLocked ? 0 : 1))
+            }
+            #expect(after.entries[0].hasCopyReceipt)
             #expect(try Data(contentsOf: output) == Data(contentsOf: firstFile))
+            model.returnToScanBothResults()
+            #expect(model.scanBothSession?.entries[0].copyInterruption == receipt)
         case .cancelDuringFirstCopy, .unmountDuringFirstCopy:
             let folder = try #require(sharedDestination)
             let firstJobID = try #require(after.entries[0].jobID)

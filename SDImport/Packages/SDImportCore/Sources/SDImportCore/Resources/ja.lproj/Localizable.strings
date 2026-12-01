@@ -671,6 +671,7 @@
 "Include" = "含める";
 "A file was preserved during cleanup. You can find it at %@." = "クリーンアップ時にファイルを保持しました。保存場所は %@ です。";
 "A partial file may remain at %@." = "不完全なファイルが %@ に残っている可能性があります。";
+"The import stopped before this file was confirmed. Review the file at %@." = "このファイルの確認が完了する前に読み込みが停止しました。%@ にあるファイルを確認してください。";
 "Cleanup could not inspect the recovery folder at %@. Restore access and try again." = "クリーンアップ中に %@ にある復旧フォルダを確認できませんでした。アクセスを復元してから、もう一度お試しください。";
 "Copy cleanup finished. SD Import will retry updating History." = "コピーのクリーンアップが完了しました。SD Import は履歴の更新を再試行します。";
 "Import cancelled. %@" = "読み込みをキャンセルしました。%@";

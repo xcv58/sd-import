@@ -28,13 +28,20 @@ pricing may vary.
 5. Use the eject action on the copy receipt when finished with a verified
    removable source. Wait for the safe-to-remove confirmation.
 
-If copying stops, files already copied stay in the destination and in History.
+If copying stops, files already confirmed as copied stay in the destination
+and in History. If an import stops before SD Import can confirm a file, the
+file may already be on disk. History shows its path so you can inspect it.
+The file stays out of duplicate history until a copy is confirmed.
 Reconnect the original card if needed, then choose `Rescan Source` from the
 interrupted import or its History entry. Choose the source folder and confirm
 the fresh import plan. The new scan can recognize files already copied. macOS
 may ask for access to the original destination when completing an interrupted
 Insta360 recording. **Cancel** keeps your current review. **Continue Without
 Access** starts a new scan and may include files that were already copied.
+
+If `Rescan Source` reports an inaccessible recovery folder, restore access
+to the folder named in the message and try again. The same path appears in
+the saved report.
 
 Select the original source folder on the card or Mac when choosing a folder to
 scan. Source paths through user-created symbolic links are rejected.

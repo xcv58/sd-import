@@ -331,8 +331,8 @@ struct MediaScannerImportTests {
     }
 
     @Test("a busy SQLite writer cannot turn a cancelled copy into a successful import after restart",
-          arguments: [false, true])
-    func preservesCancellationWithBusyDatabase(retainsFile: Bool) throws {
+          arguments: [false, true], [false, true])
+    func preservesCancellationWithBusyDatabase(retainsFile: Bool, blocksMarker: Bool) throws {
         let fixture = try Fixture()
         let fm = FileManager.default
         defer { try? fm.removeItem(at: fixture.rootURL) }
@@ -355,6 +355,8 @@ struct MediaScannerImportTests {
         var configuration = Configuration()
         configuration.allowsUnsafeTransactions = true
         let writer = try DatabaseQueue(path: fixture.pool.path, configuration: configuration)
+        let lockDirectory = URL(fileURLWithPath: fixture.pool.path).resolvingSymlinksInPath().appendingPathExtension("import-locks")
+        defer { if blocksMarker { _ = chmod(lockDirectory.path, 0o700) } }
         var held = false
         defer { if held { try? writer.writeWithoutTransaction { try $0.rollback() } } }
         do {
@@ -362,6 +364,7 @@ struct MediaScannerImportTests {
                 if held { return true }
                 guard (try? fixture.jobRepository.copyAttempts(jobID: jobID).first?.staged) != nil else { return false }
                 do {
+                    if blocksMarker { try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: lockDirectory.path) }
                     try writer.writeWithoutTransaction { try $0.beginTransaction(.immediate) }
                     held = true
                 } catch { Issue.record("Could not hold the competing SQLite transaction: \(error)") }
@@ -375,10 +378,13 @@ struct MediaScannerImportTests {
         try #require(held)
         let attempt = try #require(try fixture.jobRepository.copyAttempts(jobID: jobID).first)
         #expect(attempt.rollbackRequested != true)
+        let marker = lockDirectory.appendingPathComponent("rollback-" + attempt.id.uuidString)
+        #expect(fm.fileExists(atPath: marker.path) == !blocksMarker)
         #expect(fm.fileExists(atPath: output.path) == retainsFile)
         if retainsFile { #expect(try Data(contentsOf: output) == original) }
         try writer.writeWithoutTransaction { try $0.rollback() }
         held = false
+        if blocksMarker { try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: lockDirectory.path) }
 
         let restartedPool = try DatabasePool(path: fixture.pool.path)
         let restarted = JobRepository(pool: restartedPool)
@@ -388,12 +394,12 @@ struct MediaScannerImportTests {
         let recovered = try #require(try restarted.fetchJobFiles(jobID: jobID).first)
         #expect(recovered.copyStatus == (retainsFile ? .failed : .pending))
         if retainsFile {
-            #expect(recovered.error == SDImportError.partialCopyMayRemain(output).localizedDescription)
+            let warning: SDImportError = blocksMarker ? .unconfirmedCopyAt(output) : .partialCopyMayRemain(output)
+            #expect(recovered.error == warning.localizedDescription)
             #expect(try restarted.isUnverifiedDestination(output))
         }
         #expect(try !DedupeRepository(pool: restartedPool).contains(attempt.fingerprint))
         #expect(try restarted.copyAttempts(jobID: jobID).isEmpty)
-        let lockDirectory = URL(fileURLWithPath: restartedPool.path).resolvingSymlinksInPath().appendingPathExtension("import-locks")
         #expect(try !fm.contentsOfDirectory(atPath: lockDirectory.path).contains { $0.contains(attempt.id.uuidString) })
         #expect(try Data(contentsOf: source) == original)
     }
@@ -3197,7 +3203,64 @@ struct MediaScannerImportTests {
         )
     }
 
-    @Test("a database failure preserves a published copy for idempotent recovery")
+    @Test("a completed cancellable file needs review if its acceptance transaction did not commit",
+          arguments: [false, true])
+    func recoversUncommittedCancellablePublication(reviewedRename: Bool) throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.rootURL) }
+        let first = fixture.mountURL.appendingPathComponent("A.MOV")
+        let second = fixture.mountURL.appendingPathComponent("B.MOV")
+        let original = Data("second movie".utf8)
+        try fixture.writeFile(first, bytes: Data("previously accepted".utf8))
+        try fixture.writeFile(second, bytes: original)
+        let jobID = "interrupted-before-acceptance"
+        _ = try fixture.scanner.scan(fixture.scanRequest(jobID: jobID, portableReceiptsEnabled: true))
+        let files = try fixture.jobRepository.fetchJobFiles(jobID: jobID)
+        let reviewed = ReviewedImportDestinations(plans: ImportPlanBuilder.plansForStoredImport(files: files))
+        let importer = ImportEngine(
+            jobRepository: fixture.jobRepository, dedupeRepository: fixture.dedupeRepository,
+            copyEngine: CopyEngine(canRenameExclusively: { _ in reviewedRename }),
+            portableReceiptsEnabled: true, reviewedDestinations: reviewedRename ? reviewed : nil
+        )
+        try fixture.pool.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_second_commit BEFORE INSERT ON items
+                WHEN NEW.first_source_path GLOB '*/B.MOV'
+                BEGIN SELECT RAISE(ABORT, 'interrupted before acceptance'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) {
+            try importer.importFiles(jobID: jobID, requiresReviewedDestinations: true)
+        }
+        let attempt = try #require(try fixture.jobRepository.copyAttempts(jobID: jobID).first)
+        #expect(attempt.acceptedOnRename != true)
+        #expect((attempt.reservedDestination == nil) == reviewedRename)
+        #expect(try CopyEngine.publishedFileMatches(attempt))
+        try fixture.pool.write { try $0.execute(sql: "DROP TRIGGER interrupt_second_commit") }
+
+        let pool = try DatabasePool(path: fixture.pool.path)
+        let jobs = JobRepository(pool: pool)
+        let recovery = RecoveryService(jobRepository: jobs, portableReceiptsEnabled: true)
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
+        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
+        let recovered = try jobs.fetchJobFiles(jobID: jobID)
+        #expect(recovered.first { $0.filename == first.lastPathComponent }?.copyStatus == .copied)
+        #expect(try jobs.fetchJob(id: jobID)?.importedFiles == 1)
+        let retained = try #require(recovered.first { $0.id == attempt.fileID })
+        #expect(retained.copyStatus == .failed)
+        #expect(retained.error == SDImportError.unconfirmedCopyAt(attempt.destination).localizedDescription)
+        #expect(try Data(contentsOf: attempt.destination) == original)
+        #expect(try jobs.isUnverifiedDestination(attempt.destination))
+        #expect(try !DedupeRepository(pool: pool).contains(attempt.fingerprint))
+        let ledger = try PortableImportReceiptLedger(sourceRootURL: fixture.mountURL).load()
+        let receipt = try #require(attempt.portableReceipt)
+        #expect(!ledger.fingerprints.contains(PortableImportReceiptLedger.portableFingerprint(for: receipt.fileIdentity)))
+        let rescan = try fixture.scanner.scan(fixture.scanRequest(jobID: "rescan-after-interruption", portableReceiptsEnabled: true))
+        #expect(rescan.knownFiles == 1)
+        #expect(rescan.conflictFiles == 1)
+    }
+
+    @Test("a non-cancellable atomic rename remains recoverable after its database commit fails")
     func recoverAfterPublicationBeforeDatabaseCommit() throws {
         let fixture = try Fixture()
         let bytes = Data("already published".utf8)
@@ -3338,10 +3401,14 @@ struct MediaScannerImportTests {
 
         let recovery = RecoveryService(jobRepository: fixture.jobRepository)
         #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
-        #expect(try fixture.jobRepository.fetchJobFiles(jobID: jobID).first?.copyStatus == .pending)
+        let files = try fixture.jobRepository.fetchJobFiles(jobID: jobID)
+        #expect(files.first?.copyStatus == .failed)
+        #expect(files.first?.error == SDImportError.unconfirmedCopyAt(attempt.destination).localizedDescription)
         #expect(try Data(contentsOf: attempt.destination) == partial)
         #expect(try !fixture.jobRepository.hasUnresolvedCopies(jobID: jobID))
-        #expect(try fixture.importEngine.importFiles(jobID: jobID).importedFiles == 1)
+        let plans = ImportPlanBuilder.plansForStoredImport(files: files)
+        try fixture.jobRepository.updateJobFileImportPlan(jobID: jobID, updates: plans.compactMap(\.update))
+        #expect(try fixture.importEngine.importFiles(jobID: jobID, requiresReviewedDestinations: true).importedFiles == 1)
         #expect(try Data(contentsOf: attempt.destination) == partial)
         let copiedPath = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first?.finalDestinationPath)
         #expect(copiedPath != attempt.destinationPath)
@@ -3350,6 +3417,7 @@ struct MediaScannerImportTests {
 
     enum RecoveryCheckpoint: CaseIterable {
         case published, recordedRollback, legacyEmptyFolder, legacyClaimedFile, legacyRemovedFile, symlinkInsteadOfFolder
+        case legacyWithoutDirectoryIdentity
         case inaccessibleClaimedFile, inaccessibleRemovedFile
     }
 
@@ -3374,7 +3442,9 @@ struct MediaScannerImportTests {
         )
         let directory = attempt.destination.deletingLastPathComponent()
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        attempt.destinationDirectory = try #require(ImportCopyDirectoryIdentity(at: directory))
+        if checkpoint != .legacyWithoutDirectoryIdentity {
+            attempt.destinationDirectory = try #require(ImportCopyDirectoryIdentity(at: directory))
+        }
         attempt.directCopyDigest = try CopyEngine.readDigest(at: source)
         try fixture.jobRepository.updateJobStatus(id: jobID, status: .importing)
         try fixture.jobRepository.beginCopyAttempt(attempt)
@@ -3407,7 +3477,7 @@ struct MediaScannerImportTests {
             try fm.moveItem(at: saved, to: attempt.destination)
         case .symlinkInsteadOfFolder:
             try fm.createSymbolicLink(at: recoveryFolder, withDestinationURL: fixture.mountURL)
-        case .published, .recordedRollback:
+        case .published, .recordedRollback, .legacyWithoutDirectoryIdentity:
             break
         }
         if !removedFile { #expect(try CopyEngine.publishedFileMatches(attempt)) }
@@ -3416,22 +3486,38 @@ struct MediaScannerImportTests {
         if checkpoint == .legacyEmptyFolder { fixture.pool.add(transactionObserver: observer) }
         let recovery = RecoveryService(jobRepository: fixture.jobRepository)
         if checkpoint == .inaccessibleClaimedFile || checkpoint == .inaccessibleRemovedFile {
-            try #require(chmod(recoveryFolder.path, 0) == 0)
-            defer { _ = chmod(recoveryFolder.path, 0o700) }
-            let warning = SDImportError.recoveryFolderUnavailable(recoveryFolder)
-            for _ in 0..<2 {
-                let result = try recovery.recoverInterruptedImports()
-                #expect(result.recoveredJobs == 0)
-                #expect(result.inaccessibleRecoveryFolder == recoveryFolder)
-                let pending = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
-                #expect(pending.copyStatus == .pending)
-                #expect(pending.error == warning.localizedDescription)
-                #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).first?.id == attempt.id)
-                #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
+            let rescanID = "rescan-after-restoring-access"
+            func rescan() throws {
+                try recovery.recoverInterruptedImport(jobID: jobID)
+                _ = try fixture.scanner.scan(fixture.scanRequest(jobID: rescanID))
             }
-            #expect(throws: warning) { try fixture.importEngine.importFiles(jobID: jobID) }
+            do {
+                try #require(chmod(recoveryFolder.path, 0) == 0)
+                defer { _ = chmod(recoveryFolder.path, 0o700) }
+                let warning = SDImportError.recoveryFolderUnavailable(recoveryFolder)
+                for _ in 0..<2 {
+                    let result = try recovery.recoverInterruptedImports()
+                    #expect(result.recoveredJobs == 0)
+                    #expect(result.inaccessibleRecoveryFolder == recoveryFolder)
+                    let pending = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+                    #expect(pending.copyStatus == .pending)
+                    #expect(pending.error == warning.localizedDescription)
+                    #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).first?.id == attempt.id)
+                    #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
+                }
+                #expect(throws: warning) { try fixture.importEngine.importFiles(jobID: jobID) }
+                #expect(throws: warning) { try rescan() }
+                #expect(try fixture.jobRepository.fetchJob(id: rescanID) == nil)
+                let path = try #require(fixture.jobRepository.fetchJob(id: jobID)?.summaryMarkdownPath)
+                let markdown = try String(contentsOfFile: path, encoding: .utf8)
+                #expect(markdown.contains(warning.localizedDescription))
+                #expect(markdown.contains("- failed: `0`"))
+            }
+            try rescan()
+            #expect(try fixture.jobRepository.fetchJob(id: rescanID) != nil)
+        } else {
+            #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
         }
-        #expect(try recovery.recoverInterruptedImports().recoveredJobs == 1)
         if checkpoint == .legacyEmptyFolder {
             #expect(observer.recoveryFolderExistedAtRollbackCommit)
             #expect(observer.visibleBytesAtRollbackCommit == original.count)
@@ -3439,16 +3525,7 @@ struct MediaScannerImportTests {
         #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).isEmpty)
         #expect(try recovery.recoverInterruptedImports().recoveredJobs == 0)
         let recovered = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
-        let published = checkpoint == .published || checkpoint == .symlinkInsteadOfFolder
-        #expect(try fixture.dedupeRepository.contains(attempt.fingerprint) == published)
-        if published {
-            #expect(recovered.copyStatus == .copied)
-            if checkpoint == .symlinkInsteadOfFolder {
-                #expect(try fm.destinationOfSymbolicLink(atPath: recoveryFolder.path) == fixture.mountURL.path)
-                #expect(try Data(contentsOf: source) == original)
-            }
-            return
-        }
+        #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
         if removedFile {
             #expect(!fm.fileExists(atPath: recoveryFolder.path))
             #expect(recovered.copyStatus == .pending)
@@ -3457,12 +3534,22 @@ struct MediaScannerImportTests {
             return
         }
         #expect(recovered.copyStatus == .failed)
-        let warning = claimedFile ? SDImportError.copyPreservedAt(claimed) : .partialCopyMayRemain(attempt.destination)
+        let warning: SDImportError
+        if claimedFile {
+            warning = .copyPreservedAt(claimed)
+        } else if checkpoint == .published || checkpoint == .symlinkInsteadOfFolder || checkpoint == .legacyWithoutDirectoryIdentity {
+            warning = .unconfirmedCopyAt(attempt.destination)
+        } else {
+            warning = .partialCopyMayRemain(attempt.destination)
+        }
         #expect(recovered.error == warning.localizedDescription)
         #expect(try fixture.jobRepository.needsDestinationReview(jobID: jobID))
         #expect(try fixture.jobRepository.isUnverifiedDestination(attempt.destination))
         if claimedFile {
             #expect(try Data(contentsOf: claimed) == displaced)
+        } else if checkpoint == .symlinkInsteadOfFolder {
+            #expect(try fm.destinationOfSymbolicLink(atPath: recoveryFolder.path) == fixture.mountURL.path)
+            #expect(try Data(contentsOf: source) == original)
         } else {
             #expect(!fm.fileExists(atPath: recoveryFolder.path))
         }

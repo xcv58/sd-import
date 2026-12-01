@@ -18,6 +18,7 @@ public enum SDImportError: Error, Equatable, Sendable {
     case copySizeMismatch(expected: Int64, actual: Int64)
     case copyPreservedAt(URL)
     case partialCopyMayRemain(URL)
+    case unconfirmedCopyAt(URL)
     case recoveryFolderUnavailable(URL)
     case cleanupHistoryPending
     case jobNotFound(String)
@@ -34,7 +35,7 @@ public enum SDImportError: Error, Equatable, Sendable {
 
     var retainedCopyLocation: URL? {
         switch self {
-        case .copyPreservedAt(let url), .partialCopyMayRemain(let url): url
+        case .copyPreservedAt(let url), .partialCopyMayRemain(let url), .unconfirmedCopyAt(let url): url
         default: nil
         }
     }
@@ -75,6 +76,8 @@ extension SDImportError: LocalizedError {
             L10n.tr("A file was preserved during cleanup. You can find it at \(url.path).")
         case .partialCopyMayRemain(let url):
             L10n.tr("A partial file may remain at \(url.path).")
+        case .unconfirmedCopyAt(let url):
+            L10n.tr("The import stopped before this file was confirmed. Review the file at \(url.path).")
         case .recoveryFolderUnavailable(let url):
             L10n.tr("Cleanup could not inspect the recovery folder at \(url.path). Restore access and try again.")
         case .cleanupHistoryPending:

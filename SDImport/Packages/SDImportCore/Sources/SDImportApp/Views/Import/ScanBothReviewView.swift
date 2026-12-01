@@ -421,11 +421,11 @@ private struct ScanBothVolumeReview: View {
                 Spacer(minLength: 8)
                 dispositionActions
             }
-            if let result = entry.result {
-                ScanBothCopySummary(result: result, interruption: entry.copyInterruption)
+            if entry.hasCopyReceipt {
+                ScanBothCopySummary(result: entry.result, interruption: entry.copyInterruption)
             }
             if let plan, !isDisconnected {
-                if entry.awaitsImport, entry.result == nil, plan.confirmation != nil {
+                if entry.awaitsImport, !entry.hasCopyReceipt, plan.confirmation != nil {
                     LabeledContent(
                         L10n.tr("Copy"),
                         value: L10n.tr("\(scanBothFileCount(plan.totals.copyFiles)) · \(L10n.fileSize(plan.totals.copyBytes))")
@@ -480,18 +480,20 @@ private struct ScanBothVolumeReview: View {
 }
 
 struct ScanBothCopySummary: View {
-    let result: ImportResult
+    let result: ImportResult?
     let interruption: String?
 
     var body: some View {
-        LabeledContent(L10n.tr("Copied"), value: scanBothFileCount(result.importedFiles))
-        if result.failedFiles > 0 {
-            LabeledContent(L10n.tr("Failed"), value: scanBothFileCount(result.failedFiles))
+        if let result {
+            LabeledContent(L10n.tr("Copied"), value: scanBothFileCount(result.importedFiles))
+            if result.failedFiles > 0 {
+                LabeledContent(L10n.tr("Failed"), value: scanBothFileCount(result.failedFiles))
+            }
         }
         if let interruption {
             AppStatusLabel(title: interruption, systemImage: "exclamationmark.triangle", role: .warning)
         }
-        if let warning = result.portableReceiptWarning {
+        if let result, let warning = result.portableReceiptWarning {
             AppStatusLabel(
                 title: L10n.portableReceiptWarning(warning, sizeWarning: result.portableReceiptSizeWarning),
                 systemImage: "exclamationmark.triangle", role: .warning

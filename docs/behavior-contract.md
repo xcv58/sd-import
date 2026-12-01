@@ -204,10 +204,11 @@ Rules:
 - Preserve source modification dates when practical.
 - Verify copied byte size before finalizing.
 - On a destination that requires writing directly to the final filename, create the file exclusively. If the user cancels during writing or verification, including when a transfer error occurs at the same time, remove it only after verifying its identity and the bytes written. Preserve edited or replaced files and previously completed copies.
-- Record the decision to roll back before cleanup begins, including when another writer holds the import database. After an interruption, recovery honors that decision even when the file contains all the expected bytes. For older attempts, the attempt's recovery folder is evidence that cleanup started, even when the folder is empty.
+- Record an unfinished attempt before a cancellable copy appears under its final name. Once the final cancellation check passes, commit the copied status and duplicate history together. If the app stops before that commit, preserve any surviving file for review and show its path, even when it contains all the expected bytes.
+- A cancellation can still clean up verified output while the database and the local rollback marker are both unwritable. Recovery recognizes rollback evidence from older attempts, including an empty recovery folder.
 - If cleanup cannot verify or remove an output, show its current location in the import error, History, and the saved JSON and Markdown reports. Keep the file out of import history's list of successful copies and out of the dedupe ledger.
-- If recovery cannot inspect its folder, identify that folder and keep the attempt available for retry when access is restored.
-- If a card disconnects during cleanup, show both the disconnection and the retained-file location in the import error and the Scan Both receipt. Hovering over a truncated History warning shows its full text, including the path.
+- If recovery cannot inspect its folder, identify the folder in History and the saved reports. Keep the file pending until access returns and exclude it from the failed count.
+- If a card disconnects during cleanup, show both the disconnection and the retained-file location in the import error and the Scan Both receipt, even if History has no counts yet. Hovering over a truncated History warning shows its full text, including the path.
 - If another program replaces a file during cleanup and its original name cannot be restored safely, keep the file in an SD Import Recovery folder and report its path.
 - On copy failure, remove the active `.part` file when possible.
 - Insert into the dedupe ledger only after a successful copy or confirmed matching existing destination.
@@ -229,7 +230,7 @@ Rules:
 - A scan creates a job.
 - Import updates the same job.
 - Failed files retain per-file errors.
-- History offers Rescan Source for unfinished imports from cards and folders. Rescan checks any outstanding copy journal for the old job, then creates a new job and review. The user confirms the fresh plan before copying.
+- History offers Rescan Source for unfinished imports from cards and folders. Rescan checks outstanding copy attempts for the selected job. If its recovery folder is inaccessible, show the path and stop before creating a job. Once the user restores access, they can rescan and confirm the fresh plan.
 - Starting a new scan or changing the source asks before closing a Scan Both session with pending results. The previous results remain available if the user cancels, the new source cannot be opened, or every new volume fails to scan.
 - If a planned source volume disconnects during a copy, the app stops the operation and names the volume. Files already copied remain in History.
 - If an included volume disconnects during Scan Both review, the app names the volume and blocks Start Imports until a fresh scan.

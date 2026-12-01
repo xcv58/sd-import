@@ -85,11 +85,11 @@ public struct ReportWriter {
 
         for unit in reportUnits(files: files) where unit.contains(where: { $0.decision == .new }) {
             if unit.count == 1, let file = unit.first {
-                lines.append("- `\(file.sourcePath)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(file.copyStatus.databaseValue))")
+                lines.append("- `\(file.sourcePath)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(copyStatusDetail(file)))")
             } else {
                 lines.append("- Insta360 recording (\(unit.count) companion files)")
                 for file in unit {
-                    lines.append("  - `\(file.filename)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(file.copyStatus.databaseValue))")
+                    lines.append("  - `\(file.filename)` -> `\(file.finalDestinationPath ?? file.plannedDestinationPath ?? file.destinationDirectory ?? "")` (\(copyStatusDetail(file)))")
                 }
             }
         }
@@ -157,6 +157,12 @@ public struct ReportWriter {
 
     private func reportUnits(files: [JobFileRecord]) -> [[JobFileRecord]] {
         RecordingPresentation.units(files: files).map(\.files)
+    }
+
+    private func copyStatusDetail(_ file: JobFileRecord) -> String {
+        let status = file.copyStatus.databaseValue
+        guard file.decision == .new, file.copyStatus == .pending, let reason = file.error else { return status }
+        return "\(status) — \(L10n.storedMessage(reason))"
     }
 
     private static func bytes(_ value: Int64) -> String {

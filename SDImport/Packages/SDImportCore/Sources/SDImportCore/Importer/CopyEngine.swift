@@ -355,12 +355,6 @@ public struct CopyEngine {
                               directoryFD: directoryFD, shouldCancel: shouldCancel) == expected
     }
 
-    static func restoreCopyDate(_ date: Date, at url: URL, identity: ImportCopyFileIdentity) throws {
-        let file = try openVerifiedCopy(at: url, identity: identity)
-        defer { try? file.close() }
-        try setModificationDate(date, descriptor: file.fileDescriptor, path: url.path)
-    }
-
     private static func openVerifiedCopy(
         at url: URL, identity: ImportCopyFileIdentity?, directoryFD: Int32 = AT_FDCWD
     ) throws -> FileHandle {
