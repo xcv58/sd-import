@@ -313,7 +313,7 @@ struct ScanBothReviewView: View {
 
     private var footer: some View {
         let feedback = review.footerMessage(in: session, folderFeedback: model.folderAccessFeedback?.text,
-                                            blockedFolder: model.blockedRescanFolder)
+                                           rescanError: model.rescanAccessError)
         return VStack(alignment: .leading, spacing: 8) {
             if let feedback, !feedback.isEmpty {
                 AppStatusLabel(title: feedback, systemImage: "exclamationmark.triangle.fill", role: .error)

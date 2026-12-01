@@ -3699,8 +3699,13 @@ struct MediaScannerImportTests {
         try checkInterruptedCancellationClaim(checkpoint, restriction: .fileMetadata)
     }
 
+    @Test("recovery identifies the retained file when its folder is accessible but its attributes are denied")
+    func blocksRescanWithDeniedRetainedFileMetadata() throws {
+        try checkInterruptedCancellationClaim(.legacyClaimedFile, restriction: .claimedFileMetadata)
+    }
+
     private enum RecoveryDirectoryRestriction {
-        case ancestorSearch, destinationMetadata, fileMetadata
+        case ancestorSearch, destinationMetadata, fileMetadata, claimedFileMetadata
     }
 
     private func checkInterruptedCancellationClaim(
@@ -3771,6 +3776,31 @@ struct MediaScannerImportTests {
         let observer = CancellationJournalObserver()
         if checkpoint == .legacyEmptyFolder { fixture.pool.add(transactionObserver: observer) }
         let recovery = RecoveryService(jobRepository: fixture.jobRepository)
+        if restriction == .claimedFileMetadata {
+            try setDeniedAccess("readattr", under: claimed)
+            defer { try? setDeniedAccess(nil, under: claimed) }
+            try #require(access(recoveryFolder.path, X_OK) == 0)
+            try #require(try fm.contentsOfDirectory(atPath: recoveryFolder.path).contains(claimed.lastPathComponent))
+            var info = stat()
+            let statResult = stat(claimed.path, &info)
+            let statError = errno
+            try #require(statResult == -1 && statError == EACCES)
+
+            let warning = SDImportError.recoveryFileUnavailable(claimed)
+            let summary = try recovery.recoverInterruptedImports()
+            #expect(summary.recoveredJobs == 0)
+            #expect(summary.inaccessibleRecoveryFolder == nil)
+            #expect(summary.accessError == warning)
+            #expect(throws: warning) { try recovery.recoverInterruptedImport(jobID: jobID) }
+            #expect(throws: warning) { try fixture.importEngine.importFiles(jobID: jobID) }
+            let pending = try #require(fixture.jobRepository.fetchJobFiles(jobID: jobID).first)
+            #expect(pending.copyStatus == .pending)
+            #expect(pending.error == warning.localizedDescription)
+            #expect(try fixture.jobRepository.copyAttempts(jobID: jobID).first?.id == attempt.id)
+            #expect(try !fixture.dedupeRepository.contains(attempt.fingerprint))
+            let markdownPath = try #require(fixture.jobRepository.fetchJob(id: jobID)?.summaryMarkdownPath)
+            #expect(try String(contentsOfFile: markdownPath, encoding: .utf8).contains(warning.localizedDescription))
+        }
         if restriction == .fileMetadata {
             try setDeniedAccess("readattr", under: attempt.destination)
             defer { try? setDeniedAccess(nil, under: attempt.destination) }
@@ -3791,7 +3821,7 @@ struct MediaScannerImportTests {
             switch restriction {
             case .ancestorSearch: directory.deletingLastPathComponent()
             case .destinationMetadata: directory
-            case .fileMetadata, nil: nil
+            case .fileMetadata, .claimedFileMetadata, nil: nil
             }
         }
         if let restrictedFolder {

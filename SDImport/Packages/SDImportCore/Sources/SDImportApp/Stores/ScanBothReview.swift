@@ -66,10 +66,10 @@ struct ScanBothReview {
         mediaSelection == .videosOnly ? .footageBackup : .singleLibrary
     }
 
-    func footerMessage(in session: ScanBothSession, folderFeedback: String?, blockedFolder: URL?) -> String? {
+    func footerMessage(in session: ScanBothSession, folderFeedback: String?, rescanError: SDImportError?) -> String? {
         let disconnect = session.disconnectMessage
-        if let blockedFolder {
-            let access = folderFeedback ?? SDImportError.recoveryFolderUnavailable(blockedFolder).localizedDescription
+        if let rescanError {
+            let access = folderFeedback ?? rescanError.localizedDescription
             return [disconnect, access].compactMap { $0 }.joined(separator: "\n")
         }
         return disconnect ?? folderFeedback ?? blockingMessage?.text

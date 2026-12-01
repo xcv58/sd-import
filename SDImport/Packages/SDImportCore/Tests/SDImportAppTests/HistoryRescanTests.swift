@@ -29,6 +29,55 @@ struct HistoryRescanTests {
         }
     }
 
+    @Test("Retry clears a wrong-folder warning and shows a retained file that still needs access",
+          arguments: [false, true])
+    func retryAfterSelectingWrongFolder(fileStillDenied: Bool) async throws {
+        try await withBlockedRescan(deniedFileCount: 1) { model, jobs, jobID, _, folders in
+            try await wait { !model.isWorking }
+            let folder = try #require(model.blockedRescanFolder)
+            #expect(folder == folders[0])
+            let initialJobs = Set(try jobs.listJobs().map(\.id))
+            model.allowRescanFolderAccess { _ in
+                SecurityScopedResourceAccess(url: URL(fileURLWithPath: model.cardPath, isDirectory: true))
+            }
+            try #require(model.folderAccessFeedback?.text == L10n.tr("Choose \(folder.path) to restore access."))
+
+            let file = try #require(try jobs.copyAttempts(jobID: jobID).first).claimedDestination
+            try #require(chmod(folder.path, 0o700) == 0)
+            if fileStillDenied {
+                func changeFileAccess(_ arguments: [String]) throws {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+                    process.arguments = arguments + [file.path]
+                    try process.run()
+                    process.waitUntilExit()
+                    try #require(process.terminationStatus == 0)
+                }
+                try changeFileAccess(["+a", "user:\(NSUserName()) deny readattr"])
+                defer { try? changeFileAccess(["-N"]) }
+
+                model.retryFailedImportOperation()
+                try await wait { !model.isWorking }
+                let error = SDImportError.recoveryFileUnavailable(file)
+                #expect(model.importUIPhase == .failed)
+                #expect(model.rescanAccessError == error)
+                #expect(model.importFailure?.message.contains(error.localizedDescription) == true)
+                #expect(model.blockedRescanFolder == nil)
+                #expect(model.folderAccessFeedback == nil)
+                #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs)
+            }
+
+            model.retryFailedImportOperation()
+            try await wait { !model.isWorking }
+            let fresh = try #require(model.currentSummary)
+            #expect(model.importUIPhase == .review)
+            #expect(model.folderAccessFeedback == nil)
+            #expect(model.rescanAccessError == nil)
+            #expect(Set(try jobs.listJobs().map(\.id)) == initialJobs.union([fresh.jobID]))
+            #expect(try jobs.copyAttempts(jobID: jobID).isEmpty)
+        }
+    }
+
     @Test("Allow Access retries interrupted photos and movies without changing the default destination")
     func grantsRecoveryFolderAccess() async throws {
         try await withBlockedRescan(deniedFileCount: 2) { model, jobs, jobID, _, folders in

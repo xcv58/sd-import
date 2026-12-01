@@ -673,6 +673,7 @@
 "A partial file may remain at %@." = "Unter %@ befindet sich möglicherweise eine unvollständige Datei.";
 "The import stopped before this file was confirmed. Review the file at %@." = "Der Import wurde beendet, bevor diese Datei bestätigt wurde. Prüfe die Datei unter %@.";
 "Cleanup could not access the folder at %@. Restore access and try again." = "Bei der Bereinigung war der Zugriff auf den Ordner unter %@ nicht möglich. Stelle den Zugriff wieder her und versuche es erneut.";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "Bei der Bereinigung konnten die Informationen zur Datei unter %@ nicht gelesen werden. Prüfe die Zugriffsrechte der Datei und versuche es erneut.";
 "Copy cleanup finished. SD Import will retry updating History." = "Die Kopie wurde bereinigt. SD Import versucht erneut, den Verlauf zu aktualisieren.";
 "Import cancelled. %@" = "Import abgebrochen. %@";
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS verweigert weiterhin den Zugriff auf %@. Ändere die Zugriffsrechte des Ordners und versuche es erneut.";

@@ -44,8 +44,9 @@ click `Allow Access`. Choose the folder named in the message or a folder that
 contains it. SD Import retries the interrupted job using that selection. Your
 default destinations stay the same. If macOS still denies access, check the
 folder’s permissions. SD Import needs permission to read the folder’s information.
-History and the saved report also show
-which folder needs access.
+If the message names a file inside an SD Import Recovery folder, check that
+file’s permissions in Finder and retry the rescan. History and the saved
+reports show the full path of the item that needs access.
 
 If cancellation leaves a file to review and SD Import cannot save the reports,
 the warning gives you the file’s location and the reason the report write failed.

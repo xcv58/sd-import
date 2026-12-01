@@ -673,6 +673,7 @@
 "A partial file may remain at %@." = "Um arquivo incompleto pode ter ficado em %@.";
 "The import stopped before this file was confirmed. Review the file at %@." = "A importação parou antes da confirmação deste arquivo. Verifique o arquivo em %@.";
 "Cleanup could not access the folder at %@. Restore access and try again." = "Não foi possível acessar a pasta em %@ durante a limpeza. Restaure o acesso e tente novamente.";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "Não foi possível ler as informações do arquivo em %@ durante a limpeza. Verifique as permissões do arquivo e tente novamente.";
 "Copy cleanup finished. SD Import will retry updating History." = "A limpeza da cópia foi concluída. O SD Import tentará atualizar o histórico novamente.";
 "Import cancelled. %@" = "Importação cancelada. %@";
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "O macOS continua negando acesso a %@. Altere as permissões da pasta e tente novamente.";

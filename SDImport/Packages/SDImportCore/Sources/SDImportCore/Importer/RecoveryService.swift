@@ -5,11 +5,19 @@ public struct RecoverySummary: Hashable, Codable, Sendable {
     public let recoveredJobs: Int
     public let removedPartFiles: Int
     public let inaccessibleRecoveryFolder: URL?
+    public let inaccessibleRecoveryFile: URL?
 
-    public init(recoveredJobs: Int, removedPartFiles: Int, inaccessibleRecoveryFolder: URL? = nil) {
+    public init(recoveredJobs: Int, removedPartFiles: Int, inaccessibleRecoveryFolder: URL? = nil,
+                inaccessibleRecoveryFile: URL? = nil) {
         self.recoveredJobs = recoveredJobs
         self.removedPartFiles = removedPartFiles
         self.inaccessibleRecoveryFolder = inaccessibleRecoveryFolder
+        self.inaccessibleRecoveryFile = inaccessibleRecoveryFile
+    }
+
+    public var accessError: SDImportError? {
+        if let inaccessibleRecoveryFolder { return .recoveryFolderUnavailable(inaccessibleRecoveryFolder) }
+        return inaccessibleRecoveryFile.map(SDImportError.recoveryFileUnavailable)
     }
 }
 
@@ -34,22 +42,26 @@ public struct RecoveryService {
 
         var recoveredJobs = 0
         var inaccessibleRecoveryFolder: URL?
+        var inaccessibleRecoveryFile: URL?
         for job in interruptedJobs {
             guard let outcome = try jobRepository.withImportLock(jobID: job.id, {
                 try recoverJobWhileLocked(jobID: job.id)
             }), outcome.recovered else {
                 continue
             }
-            if let folder = outcome.inaccessibleRecoveryFolder {
+            switch outcome.blockingError {
+            case .recoveryFolderUnavailable(let folder):
                 inaccessibleRecoveryFolder = inaccessibleRecoveryFolder ?? folder
-            } else {
-                recoveredJobs += 1
+            case .recoveryFileUnavailable(let file):
+                inaccessibleRecoveryFile = inaccessibleRecoveryFile ?? file
+            case nil: recoveredJobs += 1
+            default: break
             }
             removedPartFiles += outcome.removedPartFiles
         }
 
         return RecoverySummary(recoveredJobs: recoveredJobs, removedPartFiles: removedPartFiles,
-                               inaccessibleRecoveryFolder: inaccessibleRecoveryFolder)
+                               inaccessibleRecoveryFolder: inaccessibleRecoveryFolder, inaccessibleRecoveryFile: inaccessibleRecoveryFile)
     }
 
     public func recoverInterruptedImport(
@@ -60,9 +72,7 @@ public struct RecoveryService {
         }) else {
             throw SDImportError.invalidArgument(L10n.tr("Finish the current scan or import first"))
         }
-        if let folder = selected.inaccessibleRecoveryFolder {
-            throw SDImportError.recoveryFolderUnavailable(folder)
-        }
+        if let error = selected.blockingError { throw error }
         // Older attempts are supplemental. A busy job keeps its journal for later recovery.
         for previous in preparation?.earlierAttempts ?? [] {
             try Task.checkCancellation()
@@ -76,7 +86,7 @@ public struct RecoveryService {
         var recovered = false
         var removedPartFiles = 0
         var unavailableFileID: Int64?
-        var inaccessibleRecoveryFolder: URL?
+        var blockingError: SDImportError?
         var needsReview = false
         var resumedReviewedCopy = false
         var portableReceiptPending = false
@@ -113,12 +123,12 @@ public struct RecoveryService {
             switch disposition {
             case .unavailable:
                 outcome.unavailableFileID = attempt.fileID
-            case .inaccessibleRecoveryFolder(let folder):
-                outcome.inaccessibleRecoveryFolder = outcome.inaccessibleRecoveryFolder ?? folder
+            case .blocked(let error):
+                outcome.blockingError = outcome.blockingError ?? error
                 outcome.unavailableFileID = attempt.fileID
                 try jobRepository.updateFileCopyStatus(
                     id: attempt.fileID, status: .pending,
-                    error: SDImportError.recoveryFolderUnavailable(folder).localizedDescription, completedAt: nil
+                    error: error.localizedDescription, completedAt: nil
                 )
             case .requiresFileReview(let warning):
                 outcome.needsReview = true
@@ -187,7 +197,7 @@ public struct RecoveryService {
 
     private enum CopyRecoveryDisposition {
         case unavailable
-        case inaccessibleRecoveryFolder(URL)
+        case blocked(SDImportError)
         case requiresFileReview(SDImportError)
         case unverifiedDestination(removedStaging: Bool)
         case published
@@ -206,7 +216,7 @@ public struct RecoveryService {
                 return .unverifiedDestination(removedStaging: false)
             } catch SDImportError.fileSystemError(_, _, let code) where code == EACCES || code == EPERM {
                 guard let denied = directoryDenyingTraversal(at: directory) else { return .unavailable }
-                return .inaccessibleRecoveryFolder(denied)
+                return .blocked(.recoveryFolderUnavailable(denied))
             }
         }
         let parent: OpenImportDestination
@@ -216,7 +226,7 @@ public struct RecoveryService {
             parent = opened
         } catch SDImportError.fileSystemError(_, _, let code) where code == EACCES || code == EPERM {
             // A folder may deny reading its attributes even though it allows traversal.
-            return .inaccessibleRecoveryFolder(directoryDenyingTraversal(at: directory) ?? directory)
+            return .blocked(.recoveryFolderUnavailable(directoryDenyingTraversal(at: directory) ?? directory))
         }
         defer { withExtendedLifetime(parent) {} }
 
@@ -278,8 +288,13 @@ public struct RecoveryService {
                 if try CopyEngine.fileInfo(at: attempt.claimedDestination, directoryFD: recoveryFD) != nil {
                     return .requiresFileReview(.copyPreservedAt(attempt.claimedDestination))
                 }
-            } catch {
-                return .inaccessibleRecoveryFolder(folder)
+            } catch SDImportError.fileSystemError(_, _, let code) where code == EACCES || code == EPERM {
+                if let denied = directoryDenyingTraversal(at: folder) {
+                    return .blocked(.recoveryFolderUnavailable(denied))
+                }
+                return .blocked(.recoveryFileUnavailable(attempt.claimedDestination))
+            } catch let error as SDImportError {
+                return .blocked(error)
             }
             // Older versions created this folder before moving the public file. Persist that
             // evidence before removing the folder in case recovery itself is interrupted.
@@ -292,7 +307,10 @@ public struct RecoveryService {
         } else {
             let code = errno
             guard code == ENOENT || code == ENOTDIR || code == ELOOP else {
-                return .inaccessibleRecoveryFolder(folder)
+                if code == EACCES || code == EPERM {
+                    return .blocked(.recoveryFolderUnavailable(directoryDenyingTraversal(at: folder) ?? folder))
+                }
+                return .blocked(.fileSystemError(operation: "open recovery directory", path: folder.path, code: code))
             }
             guard attempt.rollbackRequested == true else { return nil }
         }

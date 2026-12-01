@@ -137,9 +137,7 @@ public struct ImportEngine {
         let recovery = try RecoveryService(
             fileManager: fileManager, jobRepository: jobRepository, portableReceiptsEnabled: portableReceiptsEnabled
         ).recoverJobWhileLocked(jobID: jobID)
-        if let folder = recovery.inaccessibleRecoveryFolder {
-            throw SDImportError.recoveryFolderUnavailable(folder)
-        }
+        if let error = recovery.blockingError { throw error }
         if let unavailableFileID = recovery.unavailableFileID {
             throw SDImportError.missingDestinationDirectory(unavailableFileID)
         }

@@ -20,6 +20,7 @@ public enum SDImportError: Error, Equatable, Sendable {
     case partialCopyMayRemain(URL)
     case unconfirmedCopyAt(URL)
     case recoveryFolderUnavailable(URL)
+    case recoveryFileUnavailable(URL)
     case cleanupHistoryPending
     indirect case cleanupHistoryUpdateFailed(warning: SDImportError, reason: String)
     indirect case cleanupReportsPending(warning: SDImportError, reason: String)
@@ -30,7 +31,7 @@ public enum SDImportError: Error, Equatable, Sendable {
 
     public var isCopyCleanupWarning: Bool {
         switch self {
-        case .recoveryFolderUnavailable, .cleanupHistoryPending: true
+        case .recoveryFolderUnavailable, .recoveryFileUnavailable, .cleanupHistoryPending: true
         default: retainedCopyLocation != nil
         }
     }
@@ -84,6 +85,8 @@ extension SDImportError: LocalizedError {
             L10n.tr("The import stopped before this file was confirmed. Review the file at \(url.path).")
         case .recoveryFolderUnavailable(let url):
             L10n.tr("Cleanup could not access the folder at \(url.path). Restore access and try again.")
+        case .recoveryFileUnavailable(let url):
+            L10n.tr("Cleanup could not read information about the file at \(url.path). Check the file’s permissions and try again.")
         case .cleanupHistoryPending:
             L10n.tr("Copy cleanup finished. SD Import will retry updating History.")
         case .cleanupHistoryUpdateFailed(let warning, let reason):

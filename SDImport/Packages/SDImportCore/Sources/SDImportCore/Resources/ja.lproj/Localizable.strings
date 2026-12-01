@@ -673,6 +673,7 @@
 "A partial file may remain at %@." = "不完全なファイルが %@ に残っている可能性があります。";
 "The import stopped before this file was confirmed. Review the file at %@." = "このファイルの確認が完了する前に読み込みが停止しました。%@ にあるファイルを確認してください。";
 "Cleanup could not access the folder at %@. Restore access and try again." = "クリーンアップ中に %@ にあるフォルダにアクセスできませんでした。アクセスを復元してから、もう一度お試しください。";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "クリーンアップ中に %@ にあるファイルの情報を読み取れませんでした。ファイルのアクセス権を確認して、もう一度お試しください。";
 "Copy cleanup finished. SD Import will retry updating History." = "コピーのクリーンアップが完了しました。SD Import は履歴の更新を再試行します。";
 "Import cancelled. %@" = "読み込みをキャンセルしました。%@";
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS は %@ へのアクセスを引き続き拒否しています。フォルダのアクセス権を変更して、もう一度お試しください。";

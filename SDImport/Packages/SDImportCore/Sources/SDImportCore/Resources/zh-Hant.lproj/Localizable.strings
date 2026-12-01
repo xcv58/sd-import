@@ -673,6 +673,7 @@
 "A partial file may remain at %@." = "在 %@ 可能留有一個不完整的檔案。";
 "The import stopped before this file was confirmed. Review the file at %@." = "匯入在此檔案確認完成前已停止。請檢查位於 %@ 的檔案。";
 "Cleanup could not access the folder at %@. Restore access and try again." = "清理時無法取用位於 %@ 的檔案夾。請恢復存取權限後再試一次。";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "清理時無法讀取位於 %@ 的檔案資訊。請檢查該檔案的權限後再試一次。";
 "Copy cleanup finished. SD Import will retry updating History." = "副本清理已完成。SD Import 將再次嘗試更新記錄。";
 "Import cancelled. %@" = "已取消匯入。%@";
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS 仍不允許存取 %@。請更改該檔案夾的權限後再試一次。";

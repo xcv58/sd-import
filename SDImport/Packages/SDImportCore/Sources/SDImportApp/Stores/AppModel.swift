@@ -485,7 +485,12 @@ private struct RescanContext: Sendable {
     let jobID: String
     var access: [SecurityScopedResourceAccess]
     var preparation: Insta360RescanRecovery.Preparation? = nil
-    var blockedFolder: URL?
+    var accessError: SDImportError?
+
+    var blockedFolder: URL? {
+        guard case .recoveryFolderUnavailable(let folder) = accessError else { return nil }
+        return folder
+    }
 }
 
 private struct SourceDeviceEjectionError: LocalizedError {
@@ -718,6 +723,7 @@ final class AppModel: ObservableObject {
     private var insta360RescanRecovery: Insta360RescanRecovery?
     private var rescanContext: RescanContext?
     var blockedRescanFolder: URL? { rescanContext?.blockedFolder }
+    var rescanAccessError: SDImportError? { rescanContext?.accessError }
     var hasInsta360RescanLensesToCopy: Bool {
         guard let insta360RescanRecovery else { return false }
         return previewRows.contains { row in
@@ -1196,13 +1202,13 @@ final class AppModel: ObservableObject {
                 let repository = try Self.makeRepositories(databaseURL: databaseURL).jobRepository
                 let recovery = try RecoveryService(jobRepository: repository, portableReceiptsEnabled: portable)
                     .recoverInterruptedImports()
-                guard recovery.recoveredJobs > 0 || recovery.inaccessibleRecoveryFolder != nil else { return }
+                guard recovery.recoveredJobs > 0 || recovery.accessError != nil else { return }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.refreshHistory()
                     if self.importAttempt == nil, self.statusMessage == L10n.tr("Ready") {
-                        if let folder = recovery.inaccessibleRecoveryFolder {
-                            self.setLocalizedStatusMessage { Self.errorMessage(for: SDImportError.recoveryFolderUnavailable(folder)) }
+                        if let accessError = recovery.accessError {
+                            self.setLocalizedStatusMessage { Self.errorMessage(for: accessError) }
                         } else {
                             self.statusMessage = L10n.tr("Recovered interrupted import")
                         }
@@ -1937,6 +1943,7 @@ final class AppModel: ObservableObject {
         recovering: RescanContext? = nil
     ) {
         retainPendingScanBothResults()
+        if rescanAccessError != nil { folderAccessFeedback = nil }
         savePreferences()
         scanBothSession = nil
         singleScanMount = nil
@@ -2055,10 +2062,12 @@ final class AppModel: ObservableObject {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     var stillDeniedFolder: URL?
                     if case SDImportError.recoveryFolderUnavailable(let folder) = error {
-                        self.rescanContext?.blockedFolder = folder
+                        self.rescanContext?.accessError = .recoveryFolderUnavailable(folder)
                         if recovering?.blockedFolder?.standardizedFileURL == folder.standardizedFileURL {
                             stillDeniedFolder = folder
                         }
+                    } else if case SDImportError.recoveryFileUnavailable(let file) = error {
+                        self.rescanContext?.accessError = .recoveryFileUnavailable(file)
                     }
                     if let recovering, let snapshot {
                         self.updateHistoryAfterInterruption(jobID: recovering.jobID, jobs: snapshot.jobs, files: snapshot.files)
@@ -3168,7 +3177,7 @@ final class AppModel: ObservableObject {
         retryContext: ImportRetryContext? = nil
     ) -> UUID {
         let attempt = ImportWorkspaceAttempt(operation: operation)
-        rescanContext?.blockedFolder = nil
+        rescanContext?.accessError = nil
         activeImportRetryContext = retryContext
         failedImportRetryContext = nil
         importAttempt = attempt
@@ -3235,7 +3244,7 @@ final class AppModel: ObservableObject {
 
     func recoverImportWorkspace() {
         guard importAttempt == nil else { return }
-        rescanContext?.blockedFolder = nil
+        rescanContext?.accessError = nil
         failedImportRetryContext = nil
         let hasReview = currentSummary != nil || isShowingScanBothResults
         transitionImportWorkspace(.recover(hasScannedJob: hasReview))
@@ -4854,7 +4863,6 @@ final class AppModel: ObservableObject {
         }
         context.access.removeAll { $0.url.standardizedFileURL == grant.url.standardizedFileURL }
         context.access.append(grant)
-        folderAccessFeedback = nil
         startScan(at: cardPath, databaseURL: databaseURL, recovering: context)
     }
 

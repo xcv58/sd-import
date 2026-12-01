@@ -673,6 +673,7 @@
 "A partial file may remain at %@." = "A partial file may remain at %@.";
 "The import stopped before this file was confirmed. Review the file at %@." = "The import stopped before this file was confirmed. Review the file at %@.";
 "Cleanup could not access the folder at %@. Restore access and try again." = "Cleanup could not access the folder at %@. Restore access and try again.";
+"Cleanup could not read information about the file at %@. Check the file’s permissions and try again." = "Cleanup could not read information about the file at %@. Check the file’s permissions and try again.";
 "Copy cleanup finished. SD Import will retry updating History." = "Copy cleanup finished. SD Import will retry updating History.";
 "Import cancelled. %@" = "Import cancelled. %@";
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS still denies access to %@. Change the folder’s permissions and try again.";
