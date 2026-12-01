@@ -291,9 +291,10 @@ public enum DiagnosticsReportBuilder {
 
     // Local cleanup warnings include the exact output location. A filename can
     // contain spaces, punctuation or newlines, so omit the whole message.
+    // Some languages place the path directly after sentence punctuation.
     private static func exportableImportMessage(_ message: String) -> String {
         guard message.contains("/") else { return message }
-        if message.split(whereSeparator: \.isWhitespace).contains(where: { $0.hasPrefix("/") }) {
+        if message.range(of: #"(?:^|[\s\p{P}])/"#, options: .regularExpression) != nil {
             return "Details omitted (file path)."
         }
         return message

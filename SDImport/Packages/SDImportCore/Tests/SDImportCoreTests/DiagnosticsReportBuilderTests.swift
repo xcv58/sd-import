@@ -123,4 +123,15 @@ struct DiagnosticsReportBuilderTests {
         #expect(!report.contains("SD Import Recovery"))
         #expect(!report.contains("edit.mov"))
     }
+
+    @Test("diagnostics omit the unconfirmed file path in every supported language", arguments: L10n.supportedLanguages)
+    func omitsUnconfirmedPaths(language: String) {
+        let path = "/Volumes/Camera/Private Shoot/unfinished.mov"
+        let warning = L10n.tr("The import stopped before this file was confirmed. Review the file at \(path).",
+                              language: language)
+        #expect(warning.contains(path))
+        let report = DiagnosticsReportBuilder.markdown(snapshot: snapshot(status: warning, fileError: warning))
+        #expect(!report.contains("Private Shoot"))
+        #expect(!report.contains("unfinished.mov"))
+    }
 }
