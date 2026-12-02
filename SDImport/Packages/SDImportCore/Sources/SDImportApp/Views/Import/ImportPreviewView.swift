@@ -308,6 +308,7 @@ struct ImportPreviewView: View {
                 L10n.tr("Include camera support files (\(supportFileCount))"),
                 isOn: $model.includesCameraSupportFiles
             )
+            .accessibilityIdentifier("import.review.includeSupportFiles")
             .help(L10n.tr("Includes metadata, proxy, audio, thumbnail, and other camera support files in footage backups."))
             .disabled(model.isScanBothPlanLocked)
         }

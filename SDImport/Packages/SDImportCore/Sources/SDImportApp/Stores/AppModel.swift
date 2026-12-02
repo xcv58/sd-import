@@ -2217,7 +2217,10 @@ final class AppModel: ObservableObject {
 
         hiddenPreviewSessions = hiddenPreviewSessions.mapValues(updated)
         let sessions = previewSessions.map(updated)
-        if !refreshingDates || refreshScanBothPreviewDates(previousSessions: sessions) == nil {
+        if refreshingDates, let jobID = currentSummary?.jobID,
+           scanBothSession == nil || scanBothSession?.reviewingJobID == jobID {
+            rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location, previousSessions: sessions)
+        } else {
             previewSessions = sessions
         }
     }
