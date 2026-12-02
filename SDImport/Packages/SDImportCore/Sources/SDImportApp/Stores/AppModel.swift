@@ -702,6 +702,18 @@ final class AppModel: ObservableObject {
         }
     }
     private var hiddenPreviewSessions: [String: ImportPreviewSession] = [:]
+    private(set) var previewSupportFileCount = 0
+    var includesCameraSupportFiles: Bool {
+        get {
+            previewSessions.contains(where: \.includeSidecars)
+                || hiddenPreviewSessions.values.contains(where: \.includeSidecars)
+        }
+        set {
+            guard !isScanBothPlanLocked else { return }
+            rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location, includeSidecars: newValue)
+        }
+    }
+
     @Published private(set) var previewRows: [ImportPreviewRow] = []
     @Published private(set) var previewTotals: ImportPreviewTotals = .empty
     @Published private(set) var previewDestinations: [ImportPreviewDestination] = []
@@ -1012,6 +1024,7 @@ final class AppModel: ObservableObject {
     private var scanBothReviewHistory: [Int64: ImportHistoryMatch] = [:]
     private var currentPreviewFiles: [JobFileRecord] = [] {
         didSet {
+            previewSupportFileCount = currentPreviewFiles.count(where: MediaFileHeuristics.isOptionalVideoSupportFile)
             rebuildPreviewPlanCache()
         }
     }
@@ -2193,18 +2206,8 @@ final class AppModel: ObservableObject {
         folderGroupingDidChange()
     }
 
-    func setPreviewSessionInclusion(
-        _ keyPath: WritableKeyPath<ImportPreviewSession, Bool>,
-        to isIncluded: Bool
-    ) {
-        guard !isScanBothPlanLocked else { return }
-        updatePreviewSessionChoices { session in
-            session[keyPath: keyPath] = isIncluded
-        }
-    }
-
     private func updatePreviewSessionChoices(
-        refreshingDates: Bool = false, _ update: (inout ImportPreviewSession) -> Void
+        refreshingDates: Bool, _ update: (inout ImportPreviewSession) -> Void
     ) {
         func updated(_ session: ImportPreviewSession) -> ImportPreviewSession {
             var session = session
@@ -2214,7 +2217,10 @@ final class AppModel: ObservableObject {
 
         hiddenPreviewSessions = hiddenPreviewSessions.mapValues(updated)
         let sessions = previewSessions.map(updated)
-        if !refreshingDates || refreshScanBothPreviewDates(previousSessions: sessions) == nil {
+        if refreshingDates, let jobID = currentSummary?.jobID,
+           scanBothSession == nil || scanBothSession?.reviewingJobID == jobID {
+            rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location, previousSessions: sessions)
+        } else {
             previewSessions = sessions
         }
     }
@@ -5679,13 +5685,18 @@ final class AppModel: ObservableObject {
     @discardableResult
     private func rebuildPreviewSessions(
         files: [JobFileRecord], defaultLabel: String, restoring draft: ImportDraft? = nil,
-        previousSessions: [ImportPreviewSession]? = nil
+        previousSessions: [ImportPreviewSession]? = nil, includeSidecars: Bool? = nil
     ) -> PreviewPlan? {
         let priorSessions = draft?.sessions ?? previousSessions ?? previewSessions
         let previousHidden = draft?.hiddenSessions ?? hiddenPreviewSessions
         let visible = Dictionary(uniqueKeysWithValues: priorSessions.map { ($0.date, $0) })
         let existing = previousHidden.merging(visible) { _, visible in visible }
-        let sessions = makePreviewSessions(files: files, defaultLabel: defaultLabel, existing: existing)
+        var sessions = makePreviewSessions(files: files, defaultLabel: defaultLabel, existing: existing)
+        if let includeSidecars {
+            for index in sessions.indices {
+                sessions[index].includeSidecars = includeSidecars
+            }
+        }
         let choicesByDate = Dictionary(uniqueKeysWithValues: sessions.map { ($0.date, $0) })
         // Start with the current shoot range while retaining the choices for every scanned date.
         let planningSessions = folderGrouping == .oneShootFolder && !priorSessions.isEmpty
@@ -5711,9 +5722,10 @@ final class AppModel: ObservableObject {
         } else {
             plan = initialPlan
         }
-        // Clearing a re-import selection can hide a date until it is included again.
+        // Remember explicit choices even for dates that currently have nothing to copy.
         let visibleDates = Set(updated.map(\.date))
-        hiddenPreviewSessions = existing.filter { !visibleDates.contains($0.key) }
+        let retainedChoices = includeSidecars == nil ? existing : choicesByDate
+        hiddenPreviewSessions = retainedChoices.filter { !visibleDates.contains($0.key) }
         visiblePreviewSessions = updated
         updatePreviewPlanCache(rows: makePreviewRows(files: files, plans: plan.files))
         return plan

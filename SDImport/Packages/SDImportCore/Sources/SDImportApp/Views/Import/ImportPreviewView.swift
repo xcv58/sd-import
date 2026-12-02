@@ -301,13 +301,14 @@ struct ImportPreviewView: View {
 
     @ViewBuilder
     private var sessionControls: some View {
-        let unsupportedCount = model.previewSessions.reduce(0) { $0 + $1.unsupportedCount }
+        let supportFileCount = model.previewSupportFileCount
 
-        if model.importMediaSelection == .videosOnly, unsupportedCount > 0 {
+        if model.importMediaSelection == .videosOnly, supportFileCount > 0 {
             Toggle(
-                L10n.tr("Include camera support files (\(unsupportedCount))"),
-                isOn: allSessionsBinding(\.includeSidecars)
+                L10n.tr("Include camera support files (\(supportFileCount))"),
+                isOn: $model.includesCameraSupportFiles
             )
+            .accessibilityIdentifier("import.review.includeSupportFiles")
             .help(L10n.tr("Includes metadata, proxy, audio, thumbnail, and other camera support files in footage backups."))
             .disabled(model.isScanBothPlanLocked)
         }
@@ -506,16 +507,6 @@ struct ImportPreviewView: View {
             model.folderGrouping
         } set: { grouping in
             model.useFolderGrouping(grouping)
-        }
-    }
-
-    private func allSessionsBinding(
-        _ keyPath: WritableKeyPath<ImportPreviewSession, Bool>
-    ) -> Binding<Bool> {
-        Binding {
-            model.previewSessions.contains { $0[keyPath: keyPath] }
-        } set: { isIncluded in
-            model.setPreviewSessionInclusion(keyPath, to: isIncluded)
         }
     }
 

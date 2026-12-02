@@ -1947,7 +1947,7 @@ struct ScanBothSessionTests {
             let lockedDraft = model.currentImportDraft
             model.useImportMediaSelection(.videosOnly)
             model.useFolderGrouping(lockedDraft.folderGrouping == .byDay ? .oneShootFolder : .byDay)
-            model.setPreviewSessionInclusion(\.includePhotos, to: false)
+            model.includesCameraSupportFiles.toggle()
             #expect(model.currentImportDraft == lockedDraft)
             model.importCurrentJob()
             #expect(model.canStartScanBothImports)

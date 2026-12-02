@@ -1,0 +1,165 @@
+import Foundation
+import SDImportCommerce
+import SDImportCore
+import Testing
+
+@testable import SDImportApp
+
+@MainActor
+struct SingleCardReviewTests {
+    @Test("Single-card Footage Backup offers support files and copies them only after opt-in",
+          arguments: [false, true])
+    func optionalCameraSupportFiles(optIn: Bool) async throws {
+        let video = "C0001.MP4"
+        let xml = "C0001.XML"
+        let firstDay = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            (video, firstDay), (xml, firstDay.addingTimeInterval(300_000)), ("orphan.lrv", firstDay)
+        ])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        #expect(model.importMediaSelection == .videosOnly)
+        #expect(model.previewSupportFileCount == 1)
+        #expect(!model.includesCameraSupportFiles)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [video])
+        let videoDate = try #require(model.previewRows.first(where: { $0.filename == video })?.date)
+        let xmlDate = try #require(model.previewRows.first(where: { $0.filename == xml })?.date)
+        try #require(videoDate != xmlDate)
+
+        if optIn {
+            model.includesCameraSupportFiles = true
+            #expect(model.includesCameraSupportFiles)
+            #expect(model.previewSupportFileCount == 1)
+            #expect(model.previewRows.first(where: { $0.filename == xml })?.disposition == .supportFile)
+            #expect(model.previewSessions.map(\.date) == [videoDate, xmlDate])
+            model.includesCameraSupportFiles = false
+            #expect(!model.includesCameraSupportFiles)
+            #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [video])
+            #expect(model.previewSessions.map(\.date) == [videoDate])
+            model.includesCameraSupportFiles = true
+        }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.result.failedFiles == 0)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        let expectedFiles: Set<String> = optIn ? [video, xml] : [video]
+        let folderName = optIn ? "\(videoDate) to \(xmlDate) Trip" : "\(videoDate) Trip"
+        let folder = fixture.destination.appendingPathComponent(folderName, isDirectory: true)
+        #expect(Set(copied.map(\.filename)) == expectedFiles)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == expectedFiles)
+        for file in copied {
+            let path = try #require(file.finalDestinationPath)
+            let url = URL(fileURLWithPath: path)
+            #expect(try Data(contentsOf: url) == Data(file.filename.utf8))
+        }
+    }
+
+    @Test("Switching media types uses the selected files' dates for the One Shoot folder",
+          arguments: [ImportMediaSelection.photosOnly, .photosAndVideos])
+    func oneShootDatesAfterChangingMedia(to selection: ImportMediaSelection) async throws {
+        let firstDay = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("Clip.mp4", firstDay),
+            ("Still.dng", firstDay.addingTimeInterval(300_000)),
+            ("Clip.xml", firstDay.addingTimeInterval(600_000))
+        ])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let videoDay = try #require(model.previewRows.first { $0.filename == "Clip.mp4" }?.date)
+        let photoDay = try #require(model.previewRows.first { $0.filename == "Still.dng" }?.date)
+        let supportDay = try #require(model.previewRows.first { $0.filename == "Clip.xml" }?.date)
+        try #require(videoDay < photoDay && photoDay < supportDay)
+
+        model.useDestinationLayout(.singleLibrary)
+        model.useImportMediaSelection(.videosOnly)
+        model.includesCameraSupportFiles = true
+        #expect(model.previewSessions.map(\.date) == [videoDay, supportDay])
+        model.useImportMediaSelection(selection)
+        #expect(!model.includesCameraSupportFiles)
+
+        let photosOnly = selection == .photosOnly
+        let expectedDates = photosOnly ? [photoDay] : [videoDay, photoDay]
+        let expectedFolder = photosOnly ? "\(photoDay) Trip-Photos" : "\(videoDay) to \(photoDay) Trip"
+        let expectedFiles: Set<String> = photosOnly ? ["Still.dng"] : ["Still.dng", "Clip.mp4"]
+        #expect(model.previewSessions.map(\.date) == expectedDates)
+        let queued = model.previewRows.filter(\.willCopy)
+        #expect(Set(queued.map(\.filename)) == expectedFiles)
+        for row in queued {
+            let path = try #require(row.destinationPath)
+            #expect(URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent == expectedFolder)
+        }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.result.failedFiles == 0)
+        #expect(receipt.result.importedFiles == expectedFiles.count)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path) == [expectedFolder])
+        let folder = fixture.destination.appendingPathComponent(expectedFolder)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == expectedFiles)
+    }
+}
+
+@MainActor
+struct SingleCardReviewFixture {
+    private let root: URL
+    private let suite: String
+    private let defaults: UserDefaults
+    let destination: URL
+    let model: AppModel
+    let purchaseManager: PurchaseManager
+
+    init(files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder) throws {
+        let manager = FileManager.default
+        root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let card = root.appendingPathComponent("Card", isDirectory: true)
+        destination = root.appendingPathComponent("Library", isDirectory: true)
+        let suiteName = "SingleCardReviewTests.\(UUID().uuidString)"
+        suite = suiteName
+        defaults = try #require(UserDefaults(suiteName: suiteName))
+        purchaseManager = PurchaseManager(distribution: .direct, startsStoreTask: false)
+        model = AppModel(purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false)
+        do {
+            try manager.createDirectory(at: card, withIntermediateDirectories: true)
+            try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+            for (name, date) in files {
+                let url = card.appendingPathComponent(name)
+                try Data(name.utf8).write(to: url)
+                try manager.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: url.path)
+            }
+        } catch {
+            cleanUp()
+            throw error
+        }
+        model.bootstrap(at: root.appendingPathComponent("State"), startsRuntimeServices: false)
+        model.selectSourcePath(card.path)
+        model.selectPhotosPath(destination.path)
+        model.selectVideosPath(destination.path)
+        model.useFolderGrouping(folderGrouping)
+        model.location = "Trip"
+        model.ejectAfterSuccessfulImport = false
+    }
+
+    func cleanUp() {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func scan() async throws {
+        model.scan()
+        try await waitForWork()
+        try #require(model.importUIPhase == .review)
+    }
+
+    func waitForWork() async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while model.isWorking, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!model.isWorking)
+    }
+}
