@@ -35,7 +35,7 @@ targets:
         CURRENT_PROJECT_VERSION: "43"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Packaging/MacAppStore/SDImportAgent-Info.plist
-        MARKETING_VERSION: "1.2"
+        MARKETING_VERSION: "1.2.1"
         OTHER_SWIFT_FLAGS: "$(inherited) -parse-as-library"
         PRODUCT_BUNDLE_IDENTIFIER: media.jenny.sdimport.agent
         PRODUCT_NAME: SDImportAgent
@@ -82,7 +82,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Packaging/MacAppStore/SDImport-Info.plist
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
-        MARKETING_VERSION: "1.2"
+        MARKETING_VERSION: "1.2.1"
         PRODUCT_BUNDLE_IDENTIFIER: media.jenny.sdimport
         PRODUCT_MODULE_NAME: SDImportForMac
         PRODUCT_NAME: SD Card Import
