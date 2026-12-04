@@ -2,6 +2,7 @@
 function initializeHeaderMenu({ header, control, panel, breakpoint, label }) {
   if (!header || !control || !panel) return;
   const phone = window.matchMedia(`(max-width: ${breakpoint}px)`);
+  const fallback = header.querySelector('.navigation-fallback');
   let lastHeaderFocus = null;
   let compact = false;
   let initialized = false;
@@ -32,24 +33,27 @@ function initializeHeaderMenu({ header, control, panel, breakpoint, label }) {
     setOpen(false);
     if (wasOpen && returnFocus) control.focus({ preventScroll: true });
   };
-  const sync = (reset = false) => {
+  const sync = (reset = false, initialFocus = null) => {
     const nextCompact = phone.matches || !desktopFits();
     if (initialized && compact === nextCompact && !reset) return;
+    const preserveOpen = !initialized && Boolean(fallback?.open);
     // CSS may hide the focused link before the media-query event reaches us.
-    const active = document.activeElement === document.body ? lastHeaderFocus : document.activeElement;
-    const panelFocused = !!active && panel.contains(active);
-    const menuFocused = active === control;
+    const active = initialFocus ?? (document.activeElement === document.body ? lastHeaderFocus : document.activeElement);
+    const panelFocused = panel.contains(active);
+    const menuFocused = active === control || fallback?.contains(active);
     compact = nextCompact;
     initialized = true;
     header.toggleAttribute('data-menu-compact', compact);
     control.hidden = !compact;
-    setOpen(false);
+    setOpen(preserveOpen);
     // Match the visible reading order while retaining one set of native links.
     if (compact) {
       if (header.lastElementChild !== panel) header.append(panel);
     } else if (panel.nextElementSibling !== control) header.insertBefore(panel, control);
-    if (compact && panelFocused) control.focus({ preventScroll: true });
-    else if (!compact && (panelFocused || menuFocused)) {
+    if (compact && (panelFocused || menuFocused)) {
+      const destination = preserveOpen && panelFocused ? active : control;
+      destination.focus({ preventScroll: true });
+    } else if (!compact && (panelFocused || menuFocused)) {
       const destination = panelFocused ? active : panel.querySelector('a, summary, select, button');
       destination?.focus({ preventScroll: true });
     }
@@ -101,15 +105,9 @@ function initializeHeaderMenu({ header, control, panel, breakpoint, label }) {
     [header, ...header.querySelectorAll('.brand, .logo, nav, summary')].forEach(element => observer.observe(element));
   }
   window.addEventListener('pageshow', event => { if (event.persisted) sync(true); });
-  const fallback = header.querySelector('.navigation-fallback');
   const initialFocus = document.activeElement;
   header.setAttribute('data-header-ready', '');
-  sync();
-  if (compact && fallback?.open) {
-    setOpen(true);
-    if (panel.contains(initialFocus)) initialFocus.focus({ preventScroll: true });
-  }
-  if (compact && fallback?.contains(initialFocus)) control.focus({ preventScroll: true });
+  sync(false, initialFocus);
 }
 
 const menuMessages = JSON.parse(document.getElementById('site-config').textContent).messages;

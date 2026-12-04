@@ -66,9 +66,12 @@
         overlayButton.setAttribute("data-video-overlay", "");
         overlayButton.setAttribute("aria-label", fallbackLink.getAttribute("aria-label"));
         overlayButton.append(...fallbackLink.childNodes);
+        const restoreFocus = document.activeElement === fallbackLink;
         fallbackLink.replaceWith(overlayButton);
         player.dataset.playerReady = "true";
+        if (restoreFocus) overlayButton.focus({ preventScroll: true });
         let isScrubbing = false;
+        let pendingPlay = null;
 
         function duration() {
             return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -117,8 +120,15 @@
         function togglePlayback() {
             if (video.paused || video.ended) {
                 if (!video.hasAttribute("src")) video.src = fallbackLink.href;
-                video.play().catch(() => location.assign(fallbackLink.href));
+                const attempt = video.play();
+                pendingPlay = attempt;
+                attempt.catch(error => {
+                    if (pendingPlay === attempt && error.name !== "AbortError") {
+                        location.assign(fallbackLink.href);
+                    }
+                });
             } else {
+                pendingPlay = null;
                 video.pause();
             }
         }
