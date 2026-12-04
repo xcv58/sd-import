@@ -51,12 +51,13 @@
         const video = player.querySelector("video");
         const playButton = player.querySelector("[data-video-play]");
         const fallbackLink = player.querySelector("[data-video-overlay]");
+        const controls = player.querySelector(".lite-video-controls");
         const scrubber = player.querySelector("[data-video-scrubber]");
         const progressFill = player.querySelector("[data-video-progress]");
         const currentTime = player.querySelector("[data-video-current]");
         const durationTime = player.querySelector("[data-video-duration]");
 
-        if (!video || !playButton || !fallbackLink || !scrubber || !progressFill || !currentTime || !durationTime) {
+        if (!video || !playButton || !fallbackLink || !controls || !scrubber || !progressFill || !currentTime || !durationTime) {
             return;
         }
 
@@ -68,7 +69,7 @@
         overlayButton.append(...fallbackLink.childNodes);
         const restoreFocus = document.activeElement === fallbackLink;
         fallbackLink.replaceWith(overlayButton);
-        player.dataset.playerReady = "true";
+        controls.hidden = false;
         if (restoreFocus) overlayButton.focus({ preventScroll: true });
         let isScrubbing = false;
         let pendingPlay = null;

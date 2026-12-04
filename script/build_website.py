@@ -188,7 +188,7 @@ def build(check=False):
     homepage_css = "\n".join(
         (DOCS / "assets" / name).read_text().rstrip() for name in styles
     ) + "\n" + (SITE / "templates" / "home-performance.css").read_text()
-    homepage_path = DOCS / "assets" / "home-20261204.css"
+    homepage_path = DOCS / "assets" / "home-20261204-r2.css"
     if check:
         if not homepage_path.is_file() or homepage_path.read_text() != homepage_css:
             failures.append(str(homepage_path.relative_to(ROOT)))
