@@ -153,6 +153,8 @@ try:
     assert evaluate('document.querySelector("[data-theme-toggle]").hidden')
     assert evaluate('!document.querySelector("video").getAttribute("src")')
     assert evaluate('document.querySelector("a[data-video-overlay]").href').endswith('/' + SCREENCAST['output'].removeprefix('docs/'))
+    if evaluate('Boolean(document.querySelector(".navigation-fallback summary")?.getClientRects().length)'):
+        command('focus','.navigation-fallback summary');command('press','Space')
     command('click','.language-picker summary');command('click','.language-menu a[hreflang="de"]')
     command('wait','--load','networkidle')
     assert evaluate('document.documentElement.lang')=='de'

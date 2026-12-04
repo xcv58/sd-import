@@ -50,16 +50,23 @@
     function setupVideoPlayer(player) {
         const video = player.querySelector("video");
         const playButton = player.querySelector("[data-video-play]");
-        const overlayButton = player.querySelector("[data-video-overlay]");
+        const fallbackLink = player.querySelector("[data-video-overlay]");
         const scrubber = player.querySelector("[data-video-scrubber]");
         const progressFill = player.querySelector("[data-video-progress]");
         const currentTime = player.querySelector("[data-video-current]");
         const durationTime = player.querySelector("[data-video-duration]");
 
-        if (!video || !playButton || !overlayButton || !scrubber || !progressFill || !currentTime || !durationTime) {
+        if (!video || !playButton || !fallbackLink || !scrubber || !progressFill || !currentTime || !durationTime) {
             return;
         }
 
+        const overlayButton = document.createElement("button");
+        overlayButton.type = "button";
+        overlayButton.className = fallbackLink.className;
+        overlayButton.setAttribute("data-video-overlay", "");
+        overlayButton.setAttribute("aria-label", fallbackLink.getAttribute("aria-label"));
+        overlayButton.append(...fallbackLink.childNodes);
+        fallbackLink.replaceWith(overlayButton);
         player.dataset.playerReady = "true";
         let isScrubbing = false;
 
@@ -107,16 +114,10 @@
             seekToRatio(ratio);
         }
 
-        function togglePlayback(event) {
-            if (event.currentTarget === overlayButton) {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
-                event.preventDefault();
-            }
+        function togglePlayback() {
             if (video.paused || video.ended) {
-                if (!video.hasAttribute("src")) video.src = overlayButton.href;
-                video.play().catch(() => {
-                    updatePlaybackState();
-                });
+                if (!video.hasAttribute("src")) video.src = fallbackLink.href;
+                video.play().catch(() => location.assign(fallbackLink.href));
             } else {
                 video.pause();
             }
