@@ -181,6 +181,19 @@ def build(check=False):
     english = load_json(SITE / "locales/en.json")
     assert set(units) == {key for key in english if not key.startswith("ui.")}
     failures = []
+    styles = (
+        "site-20260905.css", "redesign-20260906.css", "editions-20260910.css",
+        "site-controls-20260912.css", "layout-20261016.css", "header-alignment-20261016.css",
+    )
+    homepage_css = "\n".join(
+        (DOCS / "assets" / name).read_text().rstrip() for name in styles
+    ) + "\n" + (SITE / "templates" / "home-performance.css").read_text()
+    homepage_path = DOCS / "assets" / "home-20261204.css"
+    if check:
+        if not homepage_path.is_file() or homepage_path.read_text() != homepage_css:
+            failures.append(str(homepage_path.relative_to(ROOT)))
+    else:
+        homepage_path.write_text(homepage_css)
     for language in LANGUAGES:
         catalog = load_json(SITE / "locales" / f"{language}.json")
         assert set(catalog) == set(english), f"Incomplete {language} catalog"

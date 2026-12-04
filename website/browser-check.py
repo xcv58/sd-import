@@ -151,14 +151,15 @@ try:
     open_page('/ko/','ko')
     assert evaluate('typeof window.SDWebsite')=='undefined'
     assert evaluate('document.querySelector("[data-theme-toggle]").hidden')
-    assert evaluate('document.querySelector("video").controls')
+    assert evaluate('!document.querySelector("video").getAttribute("src")')
+    assert evaluate('document.querySelector("a[data-video-overlay]").href').endswith('/' + SCREENCAST['output'].removeprefix('docs/'))
     command('click','.language-picker summary');command('click','.language-menu a[hreflang="de"]')
     command('wait','--load','networkidle')
     assert evaluate('document.documentElement.lang')=='de'
     assert evaluate('typeof window.SDWebsite')=='undefined'
     command('screenshot',str(OUT/'german-no-javascript.png'))
     assert command('errors').get('errors',[])==[],command('errors')
-    print('PASS without JavaScript: translated content, native language links and video controls',flush=True)
+    print('PASS without JavaScript: translated content, native language and screencast links',flush=True)
     print(f'PASS: {COUNT} browser commands; 10 languages; 70 pages; desktop and mobile; real interactions',flush=True)
 finally:
     command('close')
