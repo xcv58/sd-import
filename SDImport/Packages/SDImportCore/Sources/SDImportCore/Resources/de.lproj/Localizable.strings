@@ -687,8 +687,5 @@
 "Files to copy" = "Zu kopierende Dateien";
 "Clear selection" = "Auswahl aufheben";
 "Select all" = "Alle auswählen";
-"Partially selected" = "Teilweise ausgewählt";
-"Selected" = "Ausgewählt";
-"Not selected" = "Nicht ausgewählt";
 "Copy %@" = "%@ kopieren";
 "Space" = "Leertaste";

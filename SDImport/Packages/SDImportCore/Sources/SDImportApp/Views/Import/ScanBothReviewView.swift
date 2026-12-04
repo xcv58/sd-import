@@ -50,7 +50,11 @@ struct ScanBothReviewView: View {
                         }
                         .buttonStyle(.bordered)
                     }
-                    if !fileEntries.isEmpty { files }
+                    if !fileEntries.isEmpty {
+                        files {
+                            scroll.scrollTo(ImportFileBrowser.ScrollTarget.files, anchor: .top)
+                        }
+                    }
                     sharedPlan.id(ImportFileBrowser.ScrollTarget.plan)
                     volumeSummaries
                     if AppDistribution.current.supportsSourceEjection {
@@ -152,7 +156,7 @@ struct ScanBothReviewView: View {
     }
 
     @ViewBuilder
-    private var files: some View {
+    private func files(scrollToFiles: @escaping () -> Void) -> some View {
         let entries = visibleEntries
         let rowsByEntry = entries.map { ($0, fileRows(for: $0)) }
         let entriesByRowID = Dictionary(uniqueKeysWithValues: rowsByEntry.flatMap { entry, rows in
@@ -179,7 +183,8 @@ struct ScanBothReviewView: View {
                 isEnabled: model.canEditImportFileSelection,
                 change: { model.changeImportFileSelection($0, change: $1) },
                 reset: { model.resetImportFileSelection() }
-            )
+            ),
+            scrollToFiles: scrollToFiles
         )
         .disabled(isBusy)
     }

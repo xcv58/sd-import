@@ -687,8 +687,5 @@
 "Files to copy" = "要複製的檔案";
 "Clear selection" = "清除選取";
 "Select all" = "全選";
-"Partially selected" = "部分選取";
-"Selected" = "已選取";
-"Not selected" = "未選取";
 "Copy %@" = "複製%@";
 "Space" = "空白鍵";

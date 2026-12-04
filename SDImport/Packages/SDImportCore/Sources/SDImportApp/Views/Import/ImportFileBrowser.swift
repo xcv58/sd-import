@@ -58,6 +58,7 @@ struct ImportFileBrowser: View {
     var sourceNames: [Int64: String] = [:]
     var sourceFilter: SourceFilter?
     var copySelection: CopySelection?
+    var scrollToFiles: () -> Void = {}
 
     private let filePageSize = 100
 
@@ -125,21 +126,21 @@ struct ImportFileBrowser: View {
                 .id(ScrollTarget.files)
                 .padding(14)
                 .background(
-                    .bar,
+                    AppSurfacePalette.contentBackground,
                     in: .rect(
                         topLeadingRadius: 8,
                         topTrailingRadius: 8
                     )
                 )
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(AppSurfacePalette.separator.opacity(0.55))
-                        .frame(height: 1)
-                }
+                .overlay(alignment: .bottom) { Divider() }
                 .zIndex(1)
         }
         .onChange(of: copySelection?.hasExclusions, initial: true) { _, excluded in
             if excluded == true, copyMode == .allNew { copyMode = .files }
+        }
+        .onChange(of: copyMode) {
+            // The compact date list can replace a tall, already scrolled grid.
+            scrollToFiles()
         }
     }
 
@@ -170,7 +171,7 @@ struct ImportFileBrowser: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
         .background(
-            .bar,
+            AppSurfacePalette.contentBackground,
             in: .rect(
                 bottomLeadingRadius: 8,
                 bottomTrailingRadius: 8
@@ -179,22 +180,15 @@ struct ImportFileBrowser: View {
     }
 
     private var copySelectionToolbar: some View {
-        let modePicker = ImportReviewSegmentedControl(
-            title: L10n.tr("Files to copy"),
-            selection: Binding(get: { copyMode }, set: setCopyMode),
-            options: ImportCopySelectionMode.allCases, optionTitle: \.title
-        )
-        .accessibilityIdentifier("import.review.copy-scope")
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                Text(L10n.tr("Files to copy")).font(.headline)
-                Spacer(minLength: 8)
-                modePicker.frame(maxWidth: 440)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.tr("Files to copy")).font(.headline)
-                modePicker
-            }
+        ImportPlanOptionRow(
+            L10n.tr("Files to copy"), maximumControlWidth: ImportFormLayout.compactSegmentedControlWidth
+        ) {
+            ImportReviewSegmentedControl(
+                title: L10n.tr("Files to copy"),
+                selection: Binding(get: { copyMode }, set: setCopyMode),
+                options: ImportCopySelectionMode.allCases, optionTitle: \.title
+            )
+            .accessibilityIdentifier("import.review.copy-scope")
         }
     }
 
@@ -254,7 +248,7 @@ struct ImportFileBrowser: View {
     }
 
     private func copyCheckbox(_ choice: ImportCopyChoice, title: String, showsTitle: Bool = false) -> some View {
-        ImportCopyChoiceButton(choice: choice, title: title, showsTitle: showsTitle) {
+        ImportCopyChoiceToggle(choice: choice, title: title, showsTitle: showsTitle) {
             copySelection?.change(choice.ids, .toggle)
         }
         .disabled(copySelection?.isEnabled != true)
@@ -273,7 +267,9 @@ struct ImportFileBrowser: View {
                     .accessibilityHidden(true)
             }
         }
+        .buttonStyle(.bordered)
         .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
         .disabled(row == nil)
         .help(L10n.tr("Press Space for Quick Look"))
         .accessibilityIdentifier("import.review.quick-look")
@@ -284,22 +280,25 @@ struct ImportFileBrowser: View {
             HStack(spacing: 10) {
                 fileBrowserHeading
                 Spacer(minLength: 8)
-                if !isChoosingFiles { filterPicker }
-                if isChoosingFiles, let copySelection { bulkChoice(copySelection) }
-                modePicker
-                quickLookButton
+                fileBrowserActions
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 fileBrowserHeading
-                HStack(spacing: 8) {
-                    if !isChoosingFiles { filterMenu }
-                    if isChoosingFiles, let copySelection { bulkChoice(copySelection) }
-                    modePicker
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { fileBrowserActions }
+                    VStack(alignment: .leading, spacing: 8) { fileBrowserActions }
                 }
-                quickLookButton
             }
         }
+    }
+
+    @ViewBuilder
+    private var fileBrowserActions: some View {
+        if !isChoosingFiles { filterMenu }
+        if isChoosingFiles, let copySelection { bulkChoice(copySelection) }
+        modePicker
+        quickLookButton
     }
 
     private var fileBrowserHeading: some View {
@@ -315,21 +314,10 @@ struct ImportFileBrowser: View {
         if isChoosingFiles {
             return copyCount == 1 ? L10n.tr("1 file") : L10n.tr("\(copyCount) files")
         }
-        let count = L10n.tr("\(filteredItems.count) of \(allItems.count)")
+        let count = L10n.tr("\(fileCount(for: fileFilter)) of \(fileCount(for: .all))")
         return copyCount == 0
             ? L10n.tr("\(count) · Nothing selected")
             : count
-    }
-
-    private var filterPicker: some View {
-        ImportReviewSegmentedControl(
-            title: L10n.tr("File filter"),
-            selection: fileFilterBinding,
-            options: ImportPreviewFileFilter.allCases,
-            optionTitle: filterTitle
-        )
-        .frame(maxWidth: 430)
-        .accessibilityIdentifier("import.review.file-filter")
     }
 
     private var filterMenu: some View {
@@ -338,8 +326,10 @@ struct ImportFileBrowser: View {
                 Text(filterTitle(filter)).tag(filter)
             }
         }
+        .labelsHidden()
         .pickerStyle(.menu)
-        .frame(maxWidth: 180)
+        .controlSize(.small)
+        .accessibilityIdentifier("import.review.file-filter")
     }
 
     private var modePicker: some View {
@@ -350,7 +340,7 @@ struct ImportFileBrowser: View {
             optionTitle: { $0 == .list ? L10n.tr("List") : L10n.tr("Grid") },
             systemImage: { $0 == .list ? "list.bullet" : "square.grid.2x2" }
         )
-        .frame(width: 120)
+        .frame(width: 88)
         .accessibilityIdentifier("import.review.preview-mode")
     }
 
@@ -533,10 +523,11 @@ struct ImportFileBrowser: View {
     }
 
     private func filterTitle(_ filter: ImportPreviewFileFilter) -> String {
-        let count = allItems.filter { item in
-            item.rows.contains(where: filter.includes)
-        }.count
-        return "\(filter.title) \(count)"
+        "\(filter.title) \(fileCount(for: filter))"
+    }
+
+    private func fileCount(for filter: ImportPreviewFileFilter) -> Int {
+        Set(rows.lazy.filter(filter.includes).map(\.copyUnitKey)).count
     }
 
     private func sortedItems(_ items: [ImportPreviewVisualItem]) -> [ImportPreviewVisualItem] {
@@ -601,10 +592,19 @@ struct ImportFileBrowser: View {
             selection.rowID = row.id
             focusedFileID = row.id
         } label: {
-            label().contentShape(Rectangle())
+            label()
+                .contentShape(Rectangle())
+                .overlay {
+                    if focusedFileID == row.id {
+                        RoundedRectangle(cornerRadius: previewMode == .grid ? 9 : 3)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .focusable()
+        .focusEffectDisabled()
         .focused($focusedFileID, equals: row.id)
         .onKeyPress(.space, phases: .down) { press in
             guard press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else {
@@ -924,10 +924,6 @@ private struct ImportPreviewGridCell: View {
             isSelected ? Color.accentColor.opacity(0.14) : Color.clear,
             in: RoundedRectangle(cornerRadius: 9)
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1)
-        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .onAppear {

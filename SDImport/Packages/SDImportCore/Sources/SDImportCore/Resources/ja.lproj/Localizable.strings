@@ -687,8 +687,5 @@
 "Files to copy" = "コピーするファイル";
 "Clear selection" = "選択を解除";
 "Select all" = "すべて選択";
-"Partially selected" = "一部を選択済み";
-"Selected" = "選択済み";
-"Not selected" = "未選択";
 "Copy %@" = "%@をコピー";
 "Space" = "スペース";

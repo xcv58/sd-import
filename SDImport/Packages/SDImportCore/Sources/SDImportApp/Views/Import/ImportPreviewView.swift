@@ -26,7 +26,10 @@ struct ImportPreviewView: View {
                     scroll.scrollTo(ImportFileBrowser.ScrollTarget.plan, anchor: .top)
                 }
                 AppPage(status: model.folderAccessFeedback?.text, statusRole: .error, maxContentWidth: .infinity) {
-                    previewContent.disabled(isUpdatingReimportSelection)
+                    previewContent {
+                        scroll.scrollTo(ImportFileBrowser.ScrollTarget.files, anchor: .top)
+                    }
+                    .disabled(isUpdatingReimportSelection)
                 }
                 .onChange(of: fileSelection.filter) { _, filter in
                     guard filter != nil else { return }
@@ -61,7 +64,7 @@ struct ImportPreviewView: View {
         .onDisappear { quickLook.dismiss() }
     }
 
-    private var previewContent: some View {
+    private func previewContent(scrollToFiles: @escaping () -> Void) -> some View {
         LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
             ImportSourceSummaryView(
                 allowsChange: true,
@@ -77,7 +80,8 @@ struct ImportPreviewView: View {
                     isEnabled: model.canEditImportFileSelection,
                     change: { model.changeImportFileSelection($0, change: $1) },
                     reset: { model.resetImportFileSelection() }
-                )
+                ),
+                scrollToFiles: scrollToFiles
             )
             Group {
                 if model.previewTotals.copyFiles == 0, !model.hasCustomImportFileSelection {

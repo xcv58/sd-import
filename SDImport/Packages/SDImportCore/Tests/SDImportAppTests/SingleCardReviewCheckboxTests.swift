@@ -111,27 +111,30 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         assertQueued(["First.jpg", "Second.jpg"])
         try press(in: review, label: L10n.tr("Choose files"))
         let otherCheckbox = "import.review.choose-file.\(other.id)"
-        assertSelectionValue(L10n.tr("Not selected"), in: review, identifier: otherCheckbox)
+        assertSelectionValue(0, in: review, identifier: otherCheckbox)
         try press(in: review, identifier: "import.review.choose-file.\(second.id)")
         assertQueued(["First.jpg"])
-        assertSelectionValue(L10n.tr("Partially selected"), in: review, identifier: "import.review.choose-date.\(second.date)")
+        assertSelectionValue(2, in: review, identifier: "import.review.choose-date.\(second.date)")
         try press(in: review, identifier: otherCheckbox)
         assertQueued(["First.jpg", "Other.jpg"])
-        assertSelectionValue(L10n.tr("Selected"), in: review, identifier: otherCheckbox)
+        assertSelectionValue(1, in: review, identifier: otherCheckbox)
         try press(in: review, label: L10n.tr("All new files"))
         assertQueued(["First.jpg", "Second.jpg", "Other.jpg"])
     }
 
     private func assertSelectionValue(
-        _ expected: String, in review: AXUIElement, identifier: String, line: UInt = #line
+        _ expected: Int, in review: AXUIElement, identifier: String, line: UInt = #line
     ) {
-        let matched = waitForValue {
+        let checkbox = waitForValue {
             find(in: review) {
                 attribute(kAXIdentifierAttribute, of: $0) as? String == identifier
-                    && attribute(kAXValueAttribute, of: $0) as? String == expected
+                    && attribute(kAXValueAttribute, of: $0) as? Int == expected
             }
         }
-        XCTAssertNotNil(matched, "Expected \(expected) for \(identifier)", line: line)
+        XCTAssertNotNil(checkbox, "Expected checkbox state \(expected) for \(identifier)", line: line)
+        if let checkbox {
+            XCTAssertEqual(attribute(kAXRoleAttribute, of: checkbox) as? String, kAXCheckBoxRole, line: line)
+        }
     }
 
     private func press(in review: AXUIElement, identifier: String? = nil, label: String? = nil) throws {

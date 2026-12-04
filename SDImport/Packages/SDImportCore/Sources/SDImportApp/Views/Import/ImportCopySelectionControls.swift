@@ -26,43 +26,40 @@ struct ImportCopyChoice {
     var hasExcludedFiles: Bool { rows.contains(where: \.isExcludedByFileSelection) }
     var unitCount: Int { Set(rows.map(\.copyUnitKey)).count }
     var byteCount: Int64 { rows.reduce(0) { $0 + $1.size } }
-
-    var symbol: String {
-        switch (hasIncludedFiles, hasExcludedFiles) {
-        case (true, true): "minus.square.fill"
-        case (true, false): "checkmark.square.fill"
-        default: "square"
-        }
-    }
-
-    var accessibilityValue: String {
-        switch (hasIncludedFiles, hasExcludedFiles) {
-        case (true, true): L10n.tr("Partially selected")
-        case (true, false): L10n.tr("Selected")
-        default: L10n.tr("Not selected")
-        }
-    }
 }
 
-struct ImportCopyChoiceButton: View {
+struct ImportCopyChoiceToggle: View {
     let choice: ImportCopyChoice
     let title: String
     var showsTitle = true
     let toggle: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                Image(systemName: choice.symbol)
-                    .foregroundStyle(choice.hasIncludedFiles ? Color.accentColor : Color.secondary)
-                    .frame(width: 18, height: 20)
-                if showsTitle { Text(title) }
+        Group {
+            if showsTitle {
+                checkbox
+            } else {
+                checkbox.labelsHidden()
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .toggleStyle(.checkbox)
         .disabled(choice.isEmpty)
         .accessibilityLabel(title)
-        .accessibilityValue(choice.accessibilityValue)
+    }
+
+    private var checkbox: some View {
+        Toggle(title, sources: sources, isOn: \.self)
+    }
+
+    private var sources: [Binding<Bool>] {
+        let states = choice.hasIncludedFiles && choice.hasExcludedFiles
+            ? [false, true] : [choice.hasIncludedFiles]
+        // Represent the group's mixed state with two bindings. Only the binding
+        // that changes invokes the batch action, regardless of the group's size.
+        return states.map { state in
+            Binding(get: { state }, set: { newValue in
+                if newValue != state { toggle() }
+            })
+        }
     }
 }
