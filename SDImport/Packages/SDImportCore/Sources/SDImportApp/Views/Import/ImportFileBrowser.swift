@@ -39,6 +39,7 @@ struct ImportFileBrowser: View {
     @Environment(\.locale) private var locale
     @AppStorage("SDImport.importPreviewMode") private var previewMode = ImportPreviewMode.grid
     @StateObject private var thumbnailProvider = ImportThumbnailProvider()
+    @FocusState private var focusedFileID: Int64?
 
     @Binding var selection: Selection
     let rows: [ImportPreviewRow]
@@ -79,10 +80,6 @@ struct ImportFileBrowser: View {
             return []
         }
         return Array(filteredItems[start..<end])
-    }
-
-    private var selectedRow: ImportPreviewRow? {
-        rows.first { $0.id == selection.rowID }
     }
 
     var body: some View {
@@ -231,10 +228,6 @@ struct ImportFileBrowser: View {
                 }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .onKeyPress(.space) {
-            presentSelectedQuickLook()
-            return .handled
-        }
         .accessibilityIdentifier("import.review.file-table")
     }
 
@@ -296,38 +289,20 @@ struct ImportFileBrowser: View {
             spacing: 10
         ) {
             ForEach(pagedItems) { item in
-                Button {
-                    selection.rowID = item.primaryRow.id
-                } label: {
+                previewButton(for: item.primaryRow) {
                     ImportPreviewGridCell(
                         item: item,
                         isSelected: item.rows.contains { $0.id == selection.rowID },
                         thumbnailProvider: thumbnailProvider
                     )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .simultaneousGesture(TapGesture(count: 2).onEnded {
-                    selection.rowID = item.primaryRow.id
-                    showQuickLook(item.primaryRow)
-                })
-                .onKeyPress(.space) {
-                    selection.rowID = item.primaryRow.id
-                    showQuickLook(item.primaryRow)
-                    return .handled
                 }
                 .contextMenu {
                     ReimportSelectionActions(rows: item.rows, setReimportSelection: reimportAction(item.primaryRow))
                 }
-                .accessibilityHint(L10n.tr("Press Space for Quick Look"))
                 .accessibilityIdentifier("import.review.grid-item.\(item.primaryRow.id)")
             }
         }
         .padding(.vertical, 4)
-        .onKeyPress(.space) {
-            presentSelectedQuickLook()
-            return .handled
-        }
     }
 
     private var filePagination: some View {
@@ -405,22 +380,14 @@ struct ImportFileBrowser: View {
     }
 
     private func previewListButton(row: ImportPreviewRow) -> some View {
-        Button {
-            selection.rowID = row.id
-        } label: {
+        previewButton(for: row) {
             ImportPreviewListRow(
                 row: row,
                 destinationText: destinationText(for: row),
                 isSelected: selection.rowID == row.id,
                 sourceName: sourceNames[row.id]
             )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
-            selection.rowID = row.id
-            showQuickLook(row)
-        })
         .contextMenu {
             Button(L10n.tr("Quick Look")) {
                 selection.rowID = row.id
@@ -428,6 +395,32 @@ struct ImportFileBrowser: View {
             }
             ReimportSelectionActions(rows: [row], setReimportSelection: reimportAction(row))
         }
+    }
+
+    private func previewButton<Label: View>(
+        for row: ImportPreviewRow, @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button {
+            selection.rowID = row.id
+            focusedFileID = row.id
+        } label: {
+            label().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focused($focusedFileID, equals: row.id)
+        .onKeyPress(.space, phases: .down) { press in
+            guard press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else {
+                return .ignored
+            }
+            selection.rowID = row.id
+            showQuickLook(row)
+            return .handled
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            selection.rowID = row.id
+            showQuickLook(row)
+        })
         .accessibilityHint(L10n.tr("Press Space for Quick Look"))
     }
 
@@ -466,15 +459,6 @@ struct ImportFileBrowser: View {
         }
         return items
     }
-
-    private func presentSelectedQuickLook() {
-        guard let selectedRow else {
-            return
-        }
-        showQuickLook(selectedRow)
-    }
-
-
 }
 
 private enum ImportPreviewMode: String {
