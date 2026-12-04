@@ -689,3 +689,10 @@
 "Select all" = "すべて選択";
 "Copy %@" = "%@をコピー";
 "Space" = "スペース";
+
+/* File inspector and copy receipt */
+"Select a file to see its details" = "詳細を表示するファイルを選択してください";
+"Left out by selection" = "選択から除外";
+"Outside the import plan" = "読み込み計画の対象外";
+"Already present" = "すでに存在";
+"Other skipped files" = "その他のスキップされたファイル";

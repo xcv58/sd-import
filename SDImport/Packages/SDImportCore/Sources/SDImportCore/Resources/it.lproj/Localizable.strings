@@ -689,3 +689,10 @@
 "Select all" = "Seleziona tutto";
 "Copy %@" = "Copia %@";
 "Space" = "Barra spaziatrice";
+
+/* File inspector and copy receipt */
+"Select a file to see its details" = "Seleziona un file per vederne i dettagli";
+"Left out by selection" = "Esclusi dalla selezione";
+"Outside the import plan" = "Fuori dal piano di importazione";
+"Already present" = "Già presenti";
+"Other skipped files" = "Altri file ignorati";

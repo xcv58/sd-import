@@ -77,9 +77,7 @@ public struct ImportWorkflowRecommender: Sendable {
         let groupedSourcePaths = Set(insta360Groups.flatMap { $0.files.map(\.sourcePath) })
         let ungroupedFiles = files.filter { !groupedSourcePaths.contains($0.sourcePath) }
         let videoCount = insta360Groups.count + ungroupedFiles.filter { $0.mediaKind == .video }.count
-        let likelyVideoPreviewJPEGCount = videoCount > 0
-            ? ungroupedFiles.filter(MediaFileHeuristics.isLikelyVideoPreviewJPEG).count
-            : 0
+        let likelyVideoPreviewJPEGCount = SidecarAssociator().videoPreviewJPEGPaths(in: ungroupedFiles).count
         let photoCount = ungroupedFiles.filter { $0.mediaKind == .photo }.count - likelyVideoPreviewJPEGCount
         let unsupportedCount = ungroupedFiles.filter { $0.mediaKind == .unsupported }.count
         return recommend(

@@ -57,12 +57,36 @@ struct SingleCardReviewTests {
         }
     }
 
+    @Test("A small original JPEG is copied alongside an unrelated video")
+    func copiesOriginalJPEGOnMixedCard() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [("DSC_2411.JPG", date), ("CLIP_0001.MP4", date)])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        #expect(model.importMediaSelection == .photosAndVideos)
+        #expect(model.previewSupportFileCount == 0)
+        #expect(Set(model.previewRows.filter(\.willCopy).map(\.filename)) == ["DSC_2411.JPG", "CLIP_0001.MP4"])
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.result.failedFiles == 0)
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["DSC_2411.JPG", "CLIP_0001.MP4"])
+        for file in receipt.files {
+            let path = try #require(file.finalDestinationPath)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(file.filename.utf8))
+        }
+    }
+
     @Test("Date and file choices determine exactly which files are copied")
     func copiesOnlyTheChosenFiles() async throws {
         let first = Date(timeIntervalSince1970: 1_700_000_000)
         let fixture = try SingleCardReviewFixture(files: [
             ("KeepFirst.jpg", first), ("SkipFirst.jpg", first),
             ("SkipMiddle.jpg", first.addingTimeInterval(300_000)),
+            ("Support.xml", first.addingTimeInterval(300_000)),
             ("KeepLast.jpg", first.addingTimeInterval(600_000))
         ])
         defer { fixture.cleanUp() }
@@ -77,12 +101,18 @@ struct SingleCardReviewTests {
         model.changeImportFileSelection(Set(rows.map(\.id)), change: .exclude)
         #expect(model.previewTotals.copyFiles == 0)
         #expect(!model.canImportPlannedFiles)
-        #expect(model.previewRows.allSatisfy { $0.isExcludedByFileSelection })
+        #expect(model.previewRows.count(where: \.isExcludedByFileSelection) == 4)
         for day in [days[0], days[2]] {
             model.changeImportFileSelection(Set(rows.filter { $0.date == day }.map(\.id)), change: .include)
         }
         #expect(model.previewTotals.copyFiles == 3)
         model.changeImportFileSelection([omit.id], change: .exclude)
+        #expect(model.previewSessions.map(\.date) == [days[0], days[2]])
+
+        model.applyCustomImportFileSelection(false)
+        #expect(model.previewTotals.copyFiles == 4)
+        #expect(model.previewSessions.map(\.date) == days)
+        model.applyCustomImportFileSelection(true)
         #expect(model.previewSessions.map(\.date) == [days[0], days[2]])
 
         model.folderGrouping = .byDay
@@ -97,7 +127,10 @@ struct SingleCardReviewTests {
         #expect(receipt.result.failedFiles == 0)
         let copied = receipt.files.filter { $0.copyStatus == .copied }
         #expect(Set(copied.map(\.filename)) == ["KeepFirst.jpg", "KeepLast.jpg"])
-        #expect(receipt.files.filter { $0.error == "excluded_by_import_selection" }.count == 2)
+        let skipped = ImportReceiptTotals(files: receipt.files).skippedBreakdown
+        #expect(skipped.leftOutBySelection == 2)
+        #expect(skipped.outsideImportPlan == 1)
+        #expect(skipped.total == 3)
         for file in copied {
             let path = try #require(file.finalDestinationPath)
             #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(file.filename.utf8))

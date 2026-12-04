@@ -199,7 +199,8 @@ struct RecordingAwareScanCounts: Equatable, Sendable {
     var conflictFiles = 0
     var portableKnownFiles = 0
     var importedFiles = 0
-    var skippedFiles = 0
+    var skippedBreakdown = ImportSkippedBreakdown()
+    var skippedFiles: Int { skippedBreakdown.total }
     var failedFiles = 0
 }
 
@@ -257,7 +258,17 @@ enum RecordingAwareScanSummary {
         } else if files.contains(where: { $0.copyStatus == .copied }) {
             result.importedFiles += 1
         } else if !files.isEmpty && files.allSatisfy({ $0.copyStatus == .skipped }) {
-            result.skippedFiles += 1
+            if files.contains(where: { $0.error == ImportPlanExclusion.fileSelection.rawValue }) {
+                result.skippedBreakdown.leftOutBySelection += 1
+            } else if files.contains(where: {
+                $0.decision == .unsupported || $0.error == ImportPlanExclusion.planOptions.rawValue
+            }) {
+                result.skippedBreakdown.outsideImportPlan += 1
+            } else if files.allSatisfy({ $0.decision == .known }) {
+                result.skippedBreakdown.alreadyPresent += 1
+            } else {
+                result.skippedBreakdown.other += 1
+            }
         }
     }
 }

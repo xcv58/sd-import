@@ -70,6 +70,10 @@ struct ImportResultView: View {
                 ReceiptMetric(title: L10n.tr("Failed"), value: "\(totals.failedFiles)")
             }
 
+            if totals.skippedFiles > 0 {
+                ImportSkippedFilesSummary(breakdown: totals.skippedBreakdown)
+            }
+
             if let warning = result.portableReceiptWarning {
                 AppStatusLabel(
                     title: L10n.portableReceiptWarning(
@@ -189,6 +193,30 @@ struct ImportResultView: View {
 
     private static func bytes(_ value: Int64) -> String {
         L10n.fileSize(value)
+    }
+}
+
+struct ImportSkippedFilesSummary: View {
+    @Environment(\.locale) private var locale
+
+    let breakdown: ImportSkippedBreakdown
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            count(L10n.tr("Left out by selection"), breakdown.leftOutBySelection)
+            count(L10n.tr("Outside the import plan"), breakdown.outsideImportPlan)
+            count(L10n.tr("Already present"), breakdown.alreadyPresent)
+            count(L10n.tr("Other skipped files"), breakdown.other)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func count(_ title: String, _ value: Int) -> some View {
+        if value > 0 {
+            LabeledContent(title, value: value.formatted(.number.locale(locale)))
+        }
     }
 }
 

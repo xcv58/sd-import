@@ -45,6 +45,8 @@ public struct ImportPreviewSessionFilter: Sendable {
         folderGrouping: ImportFolderGrouping
     ) -> [String: SessionCounts] {
         var countsByDate: [String: SessionCounts] = [:]
+        let videoPreviewJPEGPaths = organizationPreset == .footageBackup
+            ? SidecarAssociator().videoPreviewJPEGPaths(in: files) : []
         let plansBySourcePath = Dictionary(
             uniqueKeysWithValues: zip(files, plans).map { ($0.sourcePath, $1) }
         )
@@ -87,7 +89,7 @@ public struct ImportPreviewSessionFilter: Sendable {
 
             let date = ImportPlanBuilder.sessionDate(for: file)
             var counts = countsByDate[date, default: SessionCounts()]
-            if organizationPreset == .footageBackup && MediaFileHeuristics.isLikelyVideoPreviewJPEG(file) {
+            if videoPreviewJPEGPaths.contains(file.sourcePath) {
                 counts.unsupportedCount += 1
             } else {
                 switch file.mediaKind {

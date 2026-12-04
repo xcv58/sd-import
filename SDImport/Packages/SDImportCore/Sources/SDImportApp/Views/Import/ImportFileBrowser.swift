@@ -13,7 +13,7 @@ struct ImportFileBrowser: View {
         let hasExclusions: Bool
         let isEnabled: Bool
         let change: (Set<Int64>, ImportFileSelectionChange) -> Void
-        let reset: () -> Void
+        let applyCustomSelection: (Bool) -> Void
     }
 
     struct Selection {
@@ -58,6 +58,7 @@ struct ImportFileBrowser: View {
     var sourceNames: [Int64: String] = [:]
     var sourceFilter: SourceFilter?
     var copySelection: CopySelection?
+    var showsFileDetails: Binding<Bool>?
     var scrollToFiles: () -> Void = {}
 
     private let filePageSize = 100
@@ -198,7 +199,7 @@ struct ImportFileBrowser: View {
         selection.rowID = nil
         focusedFileID = nil
         copyMode = mode
-        if mode == .allNew { copySelection?.reset() }
+        copySelection?.applyCustomSelection(mode != .allNew)
     }
 
     private func bulkChoice(_ copySelection: CopySelection) -> some View {
@@ -299,6 +300,20 @@ struct ImportFileBrowser: View {
         if isChoosingFiles, let copySelection { bulkChoice(copySelection) }
         modePicker
         quickLookButton
+        if let showsFileDetails {
+            Button {
+                showsFileDetails.wrappedValue.toggle()
+            } label: {
+                Label(L10n.tr("File Details"), systemImage: "sidebar.trailing")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(selection.rowID == nil && !showsFileDetails.wrappedValue)
+            .help(L10n.tr("File Details"))
+            .accessibilityAddTraits(showsFileDetails.wrappedValue ? .isSelected : [])
+            .accessibilityIdentifier("import.review.file-details")
+        }
     }
 
     private var fileBrowserHeading: some View {
@@ -1032,11 +1047,25 @@ private struct ImportPreviewGridCell: View {
 
 struct ImportFileInspector: View {
     @Environment(\.locale) private var locale
-    let row: ImportPreviewRow
+    let row: ImportPreviewRow?
     let quickLookAction: () -> Void
     let setReimportSelection: ((Set<Int64>, Bool) -> Void)?
 
     var body: some View {
+        Group {
+            if let row {
+                details(for: row)
+            } else {
+                ContentUnavailableView(
+                    L10n.tr("File Details"), systemImage: "sidebar.trailing",
+                    description: Text(L10n.tr("Select a file to see its details"))
+                )
+            }
+        }
+        .navigationTitle(L10n.tr("File Details"))
+    }
+
+    private func details(for row: ImportPreviewRow) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(row.filename)
@@ -1072,7 +1101,7 @@ struct ImportFileInspector: View {
             }
             .padding()
         }
-        .navigationTitle(L10n.tr("File Details"))
+        .accessibilityIdentifier("import.review.file-inspector")
     }
 
     private func inspectorField(_ title: String, value: String) -> some View {

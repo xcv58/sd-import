@@ -194,6 +194,7 @@ public struct ImportPlanBuilder: Sendable {
                 completedFolderBySourcePath[file.sourcePath] = completed
             }
         }
+        let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: files)
         var reservedDestinationPaths: Set<String> = []
         var plans = files.map {
             plan(
@@ -202,6 +203,7 @@ public struct ImportPlanBuilder: Sendable {
                 completedInsta360Folder: completedFolderBySourcePath[$0.sourcePath],
                 refreshedHistoryMatch: $0.id.flatMap { refreshedHistory[$0] },
                 excludedByFileSelection: $0.id.map(excludedIDs.contains) == true,
+                videoPreviewJPEGPaths: videoPreviewJPEGPaths,
                 reservedDestinationPaths: &reservedDestinationPaths
             )
         }
@@ -250,7 +252,7 @@ public struct ImportPlanBuilder: Sendable {
                     suffixBase: destinationURL,
                     reservedDestinationPaths: &reservedPaths
                 )
-            } else if file.error == "excluded_by_import_selection" {
+            } else if file.error.flatMap(ImportPlanExclusion.init(rawValue:)) != nil {
                 disposition = .excluded
             } else if file.decision == .known {
                 disposition = .known(file.knownSource)
@@ -296,6 +298,7 @@ public struct ImportPlanBuilder: Sendable {
         completedInsta360Folder: URL? = nil,
         refreshedHistoryMatch: ImportHistoryMatch? = nil,
         excludedByFileSelection: Bool,
+        videoPreviewJPEGPaths: Set<String> = [],
         reservedDestinationPaths: inout Set<String>
     ) -> ImportFilePlan {
         guard let id = file.id else {
@@ -326,12 +329,12 @@ public struct ImportPlanBuilder: Sendable {
 
         let isFootageSupportFile = organizationPreset == .footageBackup
             && !isInsta360RecordingFile
-            && MediaFileHeuristics.isOptionalVideoSupportFile(file)
+            && MediaFileHeuristics.isOptionalVideoSupportFile(file, videoPreviewJPEGPaths: videoPreviewJPEGPaths)
             && mediaSelection.includes(.video)
             && (session?.includeSidecars ?? false)
         let shouldTreatAsUnsupported = file.mediaKind == .unsupported
             || file.decision == .unsupported
-            || (organizationPreset == .footageBackup && MediaFileHeuristics.isLikelyVideoPreviewJPEG(file))
+            || videoPreviewJPEGPaths.contains(file.sourcePath)
 
         if shouldTreatAsUnsupported && !isFootageSupportFile && !isInsta360RecordingFile {
             return ImportFilePlan(
@@ -492,10 +495,11 @@ public struct ImportPlanBuilder: Sendable {
     private static func excludedPlan(
         file: JobFileRecord, id: Int64, byFileSelection: Bool = false
     ) -> ImportFilePlan {
-        ImportFilePlan(
+        let reason: ImportPlanExclusion = byFileSelection ? .fileSelection : .planOptions
+        return ImportFilePlan(
             update: JobFilePlanUpdate(
                 id: id, decision: file.decision, destinationDirectory: nil, plannedDestinationPath: nil,
-                copyStatus: .skipped, error: "excluded_by_import_selection"
+                copyStatus: .skipped, error: reason.rawValue
             ),
             willCopy: false, disposition: .excluded, destinationPath: nil,
             isExcludedByFileSelection: byFileSelection

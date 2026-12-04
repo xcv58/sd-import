@@ -32,6 +32,18 @@ struct SidecarAssociatorTests {
         #expect(result.unassociated.isEmpty)
     }
 
+    @Test("a RAW and JPEG pair stays a photo pair even beside a same-stem video")
+    func preservesRAWPhotoPairs() {
+        let jpeg = jobFile(id: 2, relativePath: "DCIM/IMG_1000.JPG", mediaKind: .photo, size: 240_000)
+        let files = [
+            jobFile(id: 1, relativePath: "DCIM/IMG_1000.MP4", mediaKind: .video),
+            jpeg,
+            jobFile(id: 3, relativePath: "DCIM/IMG_1000.ARW", mediaKind: .photo)
+        ]
+        #expect(SidecarAssociator().videoPreviewJPEGPaths(in: files).isEmpty)
+        #expect(SidecarAssociator().associate(files: files).groups.isEmpty)
+    }
+
     @Test("does not guess when duplicate video stems make a cross-folder sidecar ambiguous")
     func leavesAmbiguousSidecarUngrouped() {
         let files = [

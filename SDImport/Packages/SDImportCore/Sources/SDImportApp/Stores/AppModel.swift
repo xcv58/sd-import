@@ -50,6 +50,7 @@ struct ScanBothSession {
         var reviewNeedsAttention = false
         var confirmation: Confirmation?
         var result: ImportResult?
+        var skippedBreakdown: ImportSkippedBreakdown?
         fileprivate var renderCopyInterruption: (() -> String)?
         var copyInterruption: String? { renderCopyInterruption?() }
         var hasCopyReceipt: Bool { result != nil || renderCopyInterruption != nil }
@@ -242,9 +243,10 @@ struct ScanBothSession {
         entries[index].confirmation = nil
     }
 
-    mutating func recordImport(_ result: ImportResult) {
+    mutating func recordImport(_ result: ImportResult, skippedBreakdown: ImportSkippedBreakdown? = nil) {
         guard let index = entries.firstIndex(where: { $0.jobID == result.jobID }) else { return }
         entries[index].result = result
+        entries[index].skippedBreakdown = skippedBreakdown
         entries[index].renderCopyInterruption = nil
         if result.failedFiles == 0 {
             entries[index].disposition = .imported
@@ -262,6 +264,7 @@ struct ScanBothSession {
         }
         if let files {
             let totals = ImportReceiptTotals(files: files)
+            entries[index].skippedBreakdown = totals.skippedBreakdown
             entries[index].result = ImportResult(
                 jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
                 failedFiles: totals.failedFiles, progressPath: nil
@@ -732,7 +735,7 @@ final class AppModel: ObservableObject {
         }
     }
     private var hiddenPreviewSessions: [String: ImportPreviewSession] = [:]
-    private var excludedImportFileIDs: Set<Int64> = []
+    private var importFileSelection = ImportFileSelectionDraft()
     private(set) var previewSupportFileCount = 0
     var includesCameraSupportFiles: Bool {
         get {
@@ -760,7 +763,7 @@ final class AppModel: ObservableObject {
         didSet {
             if currentSummary?.jobID != oldValue?.jobID {
                 hiddenPreviewSessions = [:]
-                excludedImportFileIDs = []
+                importFileSelection = .init()
             }
         }
     }
@@ -1056,7 +1059,10 @@ final class AppModel: ObservableObject {
     private var scanBothReviewHistory: [Int64: ImportHistoryMatch] = [:]
     private var currentPreviewFiles: [JobFileRecord] = [] {
         didSet {
-            previewSupportFileCount = currentPreviewFiles.count(where: MediaFileHeuristics.isOptionalVideoSupportFile)
+            let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: currentPreviewFiles)
+            previewSupportFileCount = currentPreviewFiles.count {
+                MediaFileHeuristics.isOptionalVideoSupportFile($0, videoPreviewJPEGPaths: videoPreviewJPEGPaths)
+            }
             rebuildPreviewPlanCache()
         }
     }
@@ -1732,7 +1738,7 @@ final class AppModel: ObservableObject {
             folderGrouping: folderGrouping,
             sessions: previewSessions,
             hiddenSessions: hiddenPreviewSessions,
-            excludedFileIDs: excludedImportFileIDs
+            fileSelection: importFileSelection
         )
     }
 
@@ -2384,7 +2390,7 @@ final class AppModel: ObservableObject {
             insta360Recovery: insta360RescanRecovery,
             useOriginalInsta360Folders: useOriginalInsta360Folders,
             hiddenSessions: hiddenSessions ?? hiddenPreviewSessions,
-            excludedFileIDs: excludedImportFileIDs
+            excludedFileIDs: importFileSelection.activeExcludedFileIDs
         )
         let plans = builder.plans(files: files, refreshedHistory: isReviewingScanBothVolume ? scanBothReviewHistory : [:])
         return (builder, plans)
@@ -2765,11 +2771,19 @@ final class AppModel: ObservableObject {
         return plan
     }
 
-    var hasCustomImportFileSelection: Bool {
-        if let review = scanBothSession?.sharedReview, !isReviewingScanBothVolume {
-            return !review.excludedFileIDs.isEmpty
+    private var usesSharedFileSelection: Bool {
+        scanBothSession?.sharedReview != nil && !isReviewingScanBothVolume
+    }
+
+    private var currentFileSelection: ImportFileSelectionDraft {
+        if usesSharedFileSelection, let review = scanBothSession?.sharedReview {
+            return review.fileSelection
         }
-        return !excludedImportFileIDs.isEmpty
+        return importFileSelection
+    }
+
+    var hasCustomImportFileSelection: Bool {
+        !currentFileSelection.activeExcludedFileIDs.isEmpty
     }
 
     var canEditImportFileSelection: Bool {
@@ -2780,31 +2794,30 @@ final class AppModel: ObservableObject {
 
     func changeImportFileSelection(_ fileIDs: Set<Int64>, change: ImportFileSelectionChange) {
         guard canEditImportFileSelection else { return }
-        if let session = scanBothSession, let review = session.sharedReview, !isReviewingScanBothVolume {
-            let ids = session.entries.filter {
+        let ids: Set<Int64>
+        if usesSharedFileSelection, let session = scanBothSession, let review = session.sharedReview {
+            ids = session.entries.filter {
                 $0.awaitsImport && !session.isDisconnected($0) && $0.jobID.map { !needsRescan($0) } == true
             }.reduce(into: Set<Int64>()) { ids, entry in
                 guard let rows = review.volumes[entry.id]?.rows else { return }
                 ids.formUnion(Self.copySelectionIDs(fileIDs, in: rows))
             }
-            let excluded = change.exclusions(review.excludedFileIDs, changing: ids)
-            if excluded != review.excludedFileIDs {
-                updateSharedScanBothReview(\.excludedFileIDs, to: excluded)
-            }
         } else {
-            let ids = Self.copySelectionIDs(fileIDs, in: previewRows)
-            let excluded = change.exclusions(excludedImportFileIDs, changing: ids)
-            updateImportFileExclusions(excluded)
+            ids = Self.copySelectionIDs(fileIDs, in: previewRows)
         }
+
+        guard !ids.isEmpty else { return }
+        var selection = currentFileSelection
+        selection.excludedFileIDs = change.exclusions(selection.activeExcludedFileIDs, changing: ids)
+        selection.appliesCustomSelection = true
+        updateImportFileSelection(selection)
     }
 
-    func resetImportFileSelection() {
-        guard canEditImportFileSelection, hasCustomImportFileSelection else { return }
-        if scanBothSession?.sharedReview != nil, !isReviewingScanBothVolume {
-            updateSharedScanBothReview(\.excludedFileIDs, to: [])
-        } else {
-            updateImportFileExclusions([])
-        }
+    func applyCustomImportFileSelection(_ applies: Bool) {
+        guard canEditImportFileSelection else { return }
+        var selection = currentFileSelection
+        selection.appliesCustomSelection = applies || selection.excludedFileIDs.isEmpty
+        updateImportFileSelection(selection)
     }
 
     private static func copySelectionIDs(_ requested: Set<Int64>, in rows: [ImportPreviewRow]) -> Set<Int64> {
@@ -2817,11 +2830,15 @@ final class AppModel: ObservableObject {
         return ids
     }
 
-    private func updateImportFileExclusions(_ excluded: Set<Int64>) {
-        guard excluded != excludedImportFileIDs else { return }
-        excludedImportFileIDs = excluded
-        folderAccessFeedback = nil
-        rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location)
+    private func updateImportFileSelection(_ selection: ImportFileSelectionDraft) {
+        guard selection != currentFileSelection else { return }
+        if usesSharedFileSelection {
+            updateSharedScanBothReview(\.fileSelection, to: selection)
+        } else {
+            importFileSelection = selection
+            folderAccessFeedback = nil
+            rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location)
+        }
     }
 
     func setReimportSelection(_ fileIDs: Set<Int64>, requested: Bool, volumeID: UUID? = nil) {
@@ -3056,6 +3073,7 @@ final class AppModel: ObservableObject {
                 let finalDestinations = SourceEjectionPolicy().resolvedDestinationVolumePaths(plans: approvedPlans)
                 let jobs = try repositories.jobRepository.listImportHistoryJobs(limit: 100)
                 let files = try repositories.jobRepository.fetchJobFiles(jobID: jobID)
+                let skippedBreakdown = isScanBothImport ? ImportReceiptTotals(files: files).skippedBreakdown : nil
 
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
@@ -3065,7 +3083,7 @@ final class AppModel: ObservableObject {
                     )
                     self.importProgress = nil
                     self.jobs = jobs
-                    self.scanBothSession?.recordImport(result)
+                    self.scanBothSession?.recordImport(result, skippedBreakdown: skippedBreakdown)
                     if result.failedFiles > 0 || (!isScanBothImport && self.activeCopySources?.disconnectedVolume != nil) {
                         self.jobsRequiringRescan.insert(jobID)
                     } else {
@@ -3751,7 +3769,7 @@ final class AppModel: ObservableObject {
             organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
             roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
             fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
-            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.excludedFileIDs
+            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.fileSelection.activeExcludedFileIDs
         )
     }
 
@@ -3773,7 +3791,7 @@ final class AppModel: ObservableObject {
             shootName: review.shootName, workflowProfile: review.mediaSelection == .videosOnly ? .footageBackup : .mixedShootSession,
             mediaSelection: review.mediaSelection, destinationLayout: review.destinationLayout,
             folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions,
-            excludedFileIDs: review.excludedFileIDs
+            fileSelection: review.fileSelection
         )
         let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
         let plans = builder.plans(files: source.files, refreshedHistory: source.history)
@@ -4055,7 +4073,7 @@ final class AppModel: ObservableObject {
         insta360RescanRecovery = insta360Recovery.flatMap { $0.isEmpty ? nil : $0 }
         self.rescanContext = rescanContext
         currentSummary = summary
-        excludedImportFileIDs = draft?.excludedFileIDs ?? []
+        importFileSelection = draft?.fileSelection ?? .init()
         if isReviewingScanBothVolume {
             validatePaths()
         }
@@ -5837,14 +5855,12 @@ final class AppModel: ObservableObject {
         let grouped = Dictionary(grouping: files) { ImportPlanBuilder.sessionDate(for: $0) }
         let defaults = inclusion ?? defaultDateInclusion
         let normalizedDefaultLabel = Self.defaultSessionLabel(for: defaultLabel)
-        let cardHasVideos = files.contains { $0.mediaKind == .video }
+        let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: files)
 
         return grouped.keys.sorted().map { date in
             let files = grouped[date] ?? []
             let prior = existing[date]
-            let likelyVideoPreviewJPEGCount = cardHasVideos
-                ? files.filter(MediaFileHeuristics.isLikelyVideoPreviewJPEG).count
-                : 0
+            let likelyVideoPreviewJPEGCount = files.count { videoPreviewJPEGPaths.contains($0.sourcePath) }
             return ImportPreviewSession(
                 date: date,
                 label: prior?.label ?? normalizedDefaultLabel,

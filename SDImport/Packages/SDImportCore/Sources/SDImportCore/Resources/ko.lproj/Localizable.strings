@@ -689,3 +689,10 @@
 "Select all" = "모두 선택";
 "Copy %@" = "%@ 복사";
 "Space" = "스페이스";
+
+/* File inspector and copy receipt */
+"Select a file to see its details" = "세부사항을 볼 파일을 선택하세요";
+"Left out by selection" = "선택에서 제외됨";
+"Outside the import plan" = "가져오기 계획에 없음";
+"Already present" = "이미 있음";
+"Other skipped files" = "건너뛴 기타 파일";

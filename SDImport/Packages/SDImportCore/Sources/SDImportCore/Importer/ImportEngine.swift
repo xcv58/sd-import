@@ -54,7 +54,7 @@ public struct ImportEngine {
 
     private func verifyReviewedHistorySkips(files: [JobFileRecord], sourcePath: String) throws {
         let excluded = files.filter {
-            isHistoryExcluded($0) && $0.error != "excluded_by_import_selection"
+            isHistoryExcluded($0) && $0.error.flatMap(ImportPlanExclusion.init(rawValue:)) == nil
         }
         guard !excluded.isEmpty else { return }
         guard excluded.allSatisfy({ validatedPortableIdentity(for: $0) != nil }) else {

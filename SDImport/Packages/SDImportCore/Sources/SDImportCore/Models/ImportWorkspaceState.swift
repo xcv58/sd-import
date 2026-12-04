@@ -166,6 +166,17 @@ public struct ImportDefaults: Equatable, Sendable {
     }
 }
 
+public struct ImportFileSelectionDraft: Equatable, Sendable {
+    public var excludedFileIDs: Set<Int64> = []
+    public var appliesCustomSelection = true
+
+    public var activeExcludedFileIDs: Set<Int64> {
+        appliesCustomSelection ? excludedFileIDs : []
+    }
+
+    public init() {}
+}
+
 public struct ImportDraft: Equatable, Sendable {
     public var sourcePath: String
     public var photosPath: String
@@ -177,7 +188,7 @@ public struct ImportDraft: Equatable, Sendable {
     public var folderGrouping: ImportFolderGrouping
     public var sessions: [ImportPlanSession]
     public var hiddenSessions: [String: ImportPlanSession]
-    public var excludedFileIDs: Set<Int64>
+    public var fileSelection: ImportFileSelectionDraft
 
     public init(
         sourcePath: String,
@@ -190,7 +201,7 @@ public struct ImportDraft: Equatable, Sendable {
         folderGrouping: ImportFolderGrouping,
         sessions: [ImportPlanSession] = [],
         hiddenSessions: [String: ImportPlanSession] = [:],
-        excludedFileIDs: Set<Int64> = []
+        fileSelection: ImportFileSelectionDraft = .init()
     ) {
         self.sourcePath = sourcePath
         self.photosPath = photosPath
@@ -202,6 +213,6 @@ public struct ImportDraft: Equatable, Sendable {
         self.folderGrouping = folderGrouping
         self.sessions = sessions
         self.hiddenSessions = hiddenSessions
-        self.excludedFileIDs = excludedFileIDs
+        self.fileSelection = fileSelection
     }
 }

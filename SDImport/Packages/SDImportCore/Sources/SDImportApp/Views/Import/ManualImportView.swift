@@ -158,7 +158,10 @@ struct ManualImportView: View {
                         ForEach(session.entries) { entry in
                             if entry.hasCopyReceipt, entry.jobID != result.jobID {
                                 AppSection(session.volumeTitle(for: entry), systemImage: "externaldrive") {
-                                    ScanBothCopySummary(result: entry.result, interruption: entry.copyInterruption)
+                                    ScanBothCopySummary(
+                                        result: entry.result, interruption: entry.copyInterruption,
+                                        skippedBreakdown: entry.skippedBreakdown
+                                    )
                                 }
                             }
                         }

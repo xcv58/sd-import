@@ -72,11 +72,11 @@ final class ImportFileBrowserQuickLookTests: XCTestCase {
         window.displayIfNeeded()
 
         let axApp = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
-        let foundItem = waitForValue { () -> AXUIElement? in
+        let review = try XCTUnwrap(waitForValue {
             let windows = self.attribute(kAXWindowsAttribute, of: axApp) as? [AXUIElement] ?? []
-            return windows.lazy.compactMap { self.fileButton(in: $0, mode: mode) }.first
-        }
-        let item = try XCTUnwrap(foundItem, "Missing file button in \(mode) view")
+            return windows.first { self.fileButton(in: $0, mode: mode) != nil }
+        }, "Missing file browser in \(mode) view")
+        let item = try XCTUnwrap(fileButton(in: review, mode: mode))
         let point = try clickLocation(of: item, in: window)
         let clickTime = ProcessInfo.processInfo.systemUptime
         for eventType: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
@@ -88,6 +88,8 @@ final class ImportFileBrowserQuickLookTests: XCTestCase {
         }
         XCTAssertEqual(waitForValue { selection }, 42, "The click must select the file")
         XCTAssertTrue(previews.isEmpty, "A single click only selects the file")
+        let inspectorID = "import.review.file-inspector"
+        XCTAssertNil(element(in: review, withID: inspectorID), "Selecting a file must leave File Details closed")
         let event = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
@@ -99,6 +101,18 @@ final class ImportFileBrowserQuickLookTests: XCTestCase {
             guard panel.isVisible, let item = panel.currentPreviewItem as? NSURL else { return nil }
             return item as URL
         }, photo, "Quick Look must show the clicked photo")
+
+        quickLook.dismiss()
+        let detailsButton = try XCTUnwrap(element(in: review, withID: "import.review.file-details"))
+        XCTAssertEqual(AXUIElementPerformAction(detailsButton, kAXPressAction as CFString), .success)
+        XCTAssertNotNil(waitForValue { element(in: review, withID: inspectorID) })
+        XCTAssertEqual(selection, 42, "Showing details must keep the selected file")
+    }
+
+    private func element(in element: AXUIElement, withID identifier: String) -> AXUIElement? {
+        if attribute(kAXIdentifierAttribute, of: element) as? String == identifier { return element }
+        let children = attribute(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
+        return children.lazy.compactMap { self.element(in: $0, withID: identifier) }.first
     }
 
     private func waitForValue<Value>(_ find: () -> Value?) -> Value? {
@@ -144,6 +158,7 @@ final class ImportFileBrowserQuickLookTests: XCTestCase {
 
 private struct BrowserFixture: View {
     @State private var selection = ImportFileBrowser.Selection()
+    @State private var showsFileDetails = false
     let photo: URL
     let didSelect: (Int64?) -> Void
     let showQuickLook: (ImportPreviewRow) -> Void
@@ -153,14 +168,14 @@ private struct BrowserFixture: View {
             LazyVStack {
                 ImportFileBrowser(
                     selection: $selection, rows: [row], copyCount: 1,
-                    reimportAction: { _ in nil }, showQuickLook: showQuickLook
+                    reimportAction: { _ in nil }, showQuickLook: showQuickLook,
+                    showsFileDetails: $showsFileDetails
                 )
             }
         }
-        .inspector(isPresented: Binding(
-            get: { selection.rowID != nil }, set: { if !$0 { selection.rowID = nil } }
-        )) {
-            ImportFileInspector(row: row, quickLookAction: { showQuickLook(row) }, setReimportSelection: nil)
+        .inspector(isPresented: $showsFileDetails) {
+            ImportFileInspector(row: selection.rowID == row.id ? row : nil,
+                                quickLookAction: { showQuickLook(row) }, setReimportSelection: nil)
                 .frame(minWidth: 260)
         }
         .onChange(of: selection.rowID) { _, rowID in didSelect(rowID) }

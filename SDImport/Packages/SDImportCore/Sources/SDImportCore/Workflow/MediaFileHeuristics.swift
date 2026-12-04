@@ -1,9 +1,9 @@
 import Foundation
 
 public enum MediaFileHeuristics {
-    public static let videoPreviewJPEGThresholdBytes: Int64 = 1_000_000
+    private static let videoPreviewJPEGThresholdBytes: Int64 = 1_000_000
 
-    public static func isLikelyVideoPreviewJPEG(_ file: JobFileRecord) -> Bool {
+    static func isVideoPreviewJPEGCandidate(_ file: JobFileRecord) -> Bool {
         guard file.mediaKind == .photo, file.size < videoPreviewJPEGThresholdBytes else {
             return false
         }
@@ -11,8 +11,10 @@ public enum MediaFileHeuristics {
         return ext == ".jpg" || ext == ".jpeg"
     }
 
-    public static func isOptionalVideoSupportFile(_ file: JobFileRecord) -> Bool {
+    public static func isOptionalVideoSupportFile(
+        _ file: JobFileRecord, videoPreviewJPEGPaths: Set<String>
+    ) -> Bool {
         let ext = file.ext.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-        return ext != "lrv" && (file.mediaKind == .unsupported || isLikelyVideoPreviewJPEG(file))
+        return ext != "lrv" && (file.mediaKind == .unsupported || videoPreviewJPEGPaths.contains(file.sourcePath))
     }
 }

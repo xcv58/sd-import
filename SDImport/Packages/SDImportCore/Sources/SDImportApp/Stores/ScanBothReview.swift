@@ -15,9 +15,14 @@ struct ScanBothReview {
             let recordings = Insta360ClipDetector().groups(files: files)
             let recordingPaths = Set(recordings.flatMap { $0.files.map(\.sourcePath) })
             let standalone = files.filter { !recordingPaths.contains($0.sourcePath) }
-            photoCount = standalone.count { $0.mediaKind == .photo && $0.decision != .unsupported }
+            let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: standalone)
+            photoCount = standalone.count {
+                $0.mediaKind == .photo && $0.decision != .unsupported && !videoPreviewJPEGPaths.contains($0.sourcePath)
+            }
             videoCount = recordings.count + standalone.count { $0.mediaKind == .video && $0.decision != .unsupported }
-            supportFileCount = standalone.count(where: MediaFileHeuristics.isOptionalVideoSupportFile)
+            supportFileCount = standalone.count {
+                MediaFileHeuristics.isOptionalVideoSupportFile($0, videoPreviewJPEGPaths: videoPreviewJPEGPaths)
+            }
         }
     }
 
@@ -52,7 +57,7 @@ struct ScanBothReview {
     var mediaSelection: ImportMediaSelection
     var folderGrouping: ImportFolderGrouping
     var includeSidecars = false
-    var excludedFileIDs: Set<Int64> = []
+    var fileSelection = ImportFileSelectionDraft()
     var sources: [UUID: Source] = [:]
     var volumes: [UUID: VolumePlan] = [:]
     var sessions: [ImportPlanSession] = []

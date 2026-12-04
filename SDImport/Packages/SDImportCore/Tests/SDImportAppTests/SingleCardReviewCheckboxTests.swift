@@ -76,7 +76,7 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         defaults.set(previewMode, forKey: "SDImport.importPreviewMode")
         defer { defaults.removePersistentDomain(forName: suite) }
         NSApplication.shared.finishLaunching()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1050),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1000),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.title = suite
         window.contentView = NSHostingView(rootView: ImportPreviewView()
@@ -86,15 +86,19 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
             .environment(\.accessibilityEnabled, true))
         window.alphaValue = 0
         window.orderBack(nil)
+        window.makeKey()
         defer { window.orderOut(nil) }
         window.displayIfNeeded()
 
         let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
         let review = try XCTUnwrap(waitForValue {
-            (attribute(kAXWindowsAttribute, of: app) as? [AXUIElement])?.first {
-                attribute(kAXTitleAttribute, of: $0) as? String == suite
+            let windows = attribute(kAXWindowsAttribute, of: app) as? [AXUIElement] ?? []
+            return windows.first { window in
+                find(in: window) {
+                    attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.copy-scope"
+                } != nil
             }
-        })
+        }, "The \(previewMode) review window must be accessible")
 
         func assertQueued(_ names: Set<String>, line: UInt = #line) {
             let actual = waitForValue {
@@ -120,6 +124,11 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         assertSelectionValue(1, in: review, identifier: otherCheckbox)
         try press(in: review, label: L10n.tr("All new files"))
         assertQueued(["First.jpg", "Second.jpg", "Other.jpg"])
+        try press(in: review, label: L10n.tr("Choose dates"))
+        assertQueued(["First.jpg", "Other.jpg"])
+        assertSelectionValue(2, in: review, identifier: "import.review.choose-date.\(second.date)")
+        try press(in: review, label: L10n.tr("Choose files"))
+        assertSelectionValue(0, in: review, identifier: "import.review.choose-file.\(second.id)")
     }
 
     private func assertSelectionValue(

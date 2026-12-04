@@ -7,6 +7,7 @@ struct ScanBothReviewView: View {
     @AccessibilityFocusState private var headingFocused: Bool
     @StateObject private var quickLook = ImportQuickLookController()
     @State private var fileSource: UUID?
+    @State private var showsFileDetails = false
     @State private var fileSelections: [UUID?: ImportFileBrowser.Selection] = [:]
 
     let session: ScanBothSession
@@ -75,16 +76,16 @@ struct ScanBothReviewView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-        .inspector(isPresented: inspectorBinding) {
-            if let selectedFile {
-                ImportFileInspector(
-                    row: selectedFile.row,
-                    quickLookAction: { showQuickLook(selectedFile.row, on: selectedFile.entry) },
-                    setReimportSelection: reimportAction(for: selectedFile.entry)
-                )
-                .frame(minWidth: 260, idealWidth: 300)
-                .disabled(isBusy)
-            }
+        .inspector(isPresented: $showsFileDetails) {
+            ImportFileInspector(
+                row: selectedFile?.row,
+                quickLookAction: {
+                    if let selectedFile { showQuickLook(selectedFile.row, on: selectedFile.entry) }
+                },
+                setReimportSelection: selectedFile.flatMap { reimportAction(for: $0.entry) }
+            )
+            .frame(minWidth: 260, idealWidth: 300)
+            .disabled(isBusy)
         }
         .onAppear { headingFocused = true }
         .onDisappear { quickLook.dismiss() }
@@ -118,14 +119,6 @@ struct ScanBothReviewView: View {
                 isDisconnected: model.ejectedSourceJobID == nil && session.isDisconnected(entry)
             )
             .frame(minWidth: minimumWidth, maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var inspectorBinding: Binding<Bool> {
-        Binding {
-            selectedFile != nil
-        } set: { isPresented in
-            if !isPresented { fileSelections[activeFileSource]?.rowID = nil }
         }
     }
 
@@ -182,8 +175,9 @@ struct ScanBothReviewView: View {
                 hasExclusions: model.hasCustomImportFileSelection,
                 isEnabled: model.canEditImportFileSelection,
                 change: { model.changeImportFileSelection($0, change: $1) },
-                reset: { model.resetImportFileSelection() }
+                applyCustomSelection: { model.applyCustomImportFileSelection($0) }
             ),
+            showsFileDetails: $showsFileDetails,
             scrollToFiles: scrollToFiles
         )
         .disabled(isBusy)
@@ -445,7 +439,10 @@ private struct ScanBothVolumeReview: View {
                 dispositionActions
             }
             if entry.hasCopyReceipt {
-                ScanBothCopySummary(result: entry.result, interruption: entry.copyInterruption)
+                ScanBothCopySummary(
+                    result: entry.result, interruption: entry.copyInterruption,
+                    skippedBreakdown: entry.skippedBreakdown
+                )
             }
             if let plan, !isDisconnected {
                 if entry.awaitsImport, !entry.hasCopyReceipt, plan.confirmation != nil {
@@ -505,10 +502,15 @@ private struct ScanBothVolumeReview: View {
 struct ScanBothCopySummary: View {
     let result: ImportResult?
     let interruption: String?
+    let skippedBreakdown: ImportSkippedBreakdown?
 
     var body: some View {
         if let result {
             LabeledContent(L10n.tr("Copied"), value: scanBothFileCount(result.importedFiles))
+            if let skippedBreakdown, skippedBreakdown.total > 0 {
+                LabeledContent(L10n.tr("Skipped"), value: scanBothFileCount(skippedBreakdown.total))
+                ImportSkippedFilesSummary(breakdown: skippedBreakdown)
+            }
             if result.failedFiles > 0 {
                 LabeledContent(L10n.tr("Failed"), value: scanBothFileCount(result.failedFiles))
             }

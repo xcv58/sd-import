@@ -689,3 +689,10 @@
 "Select all" = "全选";
 "Copy %@" = "复制%@";
 "Space" = "空格键";
+
+/* File inspector and copy receipt */
+"Select a file to see its details" = "选择文件以查看详情";
+"Left out by selection" = "手动排除";
+"Outside the import plan" = "不在导入计划中";
+"Already present" = "已存在";
+"Other skipped files" = "其他跳过的文件";

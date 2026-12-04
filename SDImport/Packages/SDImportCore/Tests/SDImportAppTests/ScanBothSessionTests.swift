@@ -1031,10 +1031,10 @@ struct ScanBothSessionTests {
             try #require(excluded.count == 2)
             model.changeImportFileSelection(excluded, change: .exclude)
             #expect(model.hasCustomImportFileSelection)
-            model.resetImportFileSelection()
+            model.applyCustomImportFileSelection(false)
             #expect(!model.hasCustomImportFileSelection)
             #expect(model.scanBothSession?.sharedReview?.volumes.values.flatMap(\.rows).count(where: \.willCopy) == 4)
-            model.changeImportFileSelection(excluded, change: .exclude)
+            model.applyCustomImportFileSelection(true)
 
             let session = try #require(model.scanBothSession)
             let selectedReview = try #require(session.sharedReview)
@@ -1044,6 +1044,7 @@ struct ScanBothSessionTests {
             try await waitForImport(model)
 
             #expect(model.scanBothSession?.entries.compactMap(\.result).map(\.importedFiles) == [1, 1])
+            #expect(model.scanBothSession?.entries.compactMap(\.skippedBreakdown).map(\.leftOutBySelection) == [1, 1])
             let files = try folders.flatMap { try FileManager.default.contentsOfDirectory(atPath: $0) }
             #expect(Set(files) == ["KeepInternal.jpg", "KeepCard.jpg"])
         }
@@ -1119,7 +1120,7 @@ struct ScanBothSessionTests {
     @Test("Scan Both Videos uses footage folders and copies optional camera support files only after opt-in")
     func sharedVideoSupportFiles() async throws {
         try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
-            for (folder, names) in [(internalFolder, ["Internal.mp4", "Preview.jpg", "Unmatched.lrv"]),
+            for (folder, names) in [(internalFolder, ["Internal.mp4", "Internal.jpg", "Photo.jpg", "Unmatched.lrv"]),
                                    (cardFolder, ["Card.mp4", "Card.srt"])] {
                 for name in names { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
             }
@@ -1133,7 +1134,7 @@ struct ScanBothSessionTests {
             #expect(scanned.sources[cardID]?.supportFileCount == 1)
 
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosOnly)
-            #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first(where: \.willCopy)?.filename == "Preview.jpg")
+            #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.filter(\.willCopy).map(\.filename) == ["Photo.jpg"])
             model.updateSharedScanBothReview(\.mediaSelection, to: .videosOnly)
             let videos = try #require(model.scanBothSession?.sharedReview)
             #expect(!videos.includeSidecars)
@@ -1145,7 +1146,7 @@ struct ScanBothSessionTests {
 
             model.updateSharedScanBothReview(\.includeSidecars, to: true)
             let withSupport = try #require(model.scanBothSession?.sharedReview)
-            #expect(withSupport.volumes[internalID]?.rows.filter { $0.disposition == .supportFile }.map(\.filename) == ["Preview.jpg"])
+            #expect(withSupport.volumes[internalID]?.rows.filter { $0.disposition == .supportFile }.map(\.filename) == ["Internal.jpg"])
             #expect(withSupport.volumes[cardID]?.rows.filter { $0.disposition == .supportFile }.map(\.filename) == ["Card.srt"])
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
             model.updateSharedScanBothReview(\.mediaSelection, to: .videosOnly)
@@ -1157,7 +1158,7 @@ struct ScanBothSessionTests {
             try await waitForImport(model)
             #expect(model.scanBothSession?.entries.compactMap(\.result).map(\.importedFiles) == [2, 2])
             let files = try FileManager.default.contentsOfDirectory(atPath: internalPath)
-            #expect(Set(files) == ["Internal.mp4", "Preview.jpg", "Card.mp4", "Card.srt"])
+            #expect(Set(files) == ["Internal.mp4", "Internal.jpg", "Card.mp4", "Card.srt"])
         }
     }
 

@@ -8,6 +8,7 @@ struct ImportPreviewView: View {
     @Environment(\.locale) private var locale
     @State private var fileSelection = ImportFileBrowser.Selection()
     @State private var showsDateCustomization = false
+    @State private var showsFileDetails = false
     @StateObject private var quickLook = ImportQuickLookController()
     @AccessibilityFocusState private var reviewHeadingIsFocused: Bool
 
@@ -41,16 +42,16 @@ struct ImportPreviewView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ImportReviewFooter()
         }
-        .inspector(isPresented: inspectorBinding) {
-            if let selectedRow {
-                ImportFileInspector(
-                    row: selectedRow,
-                    quickLookAction: { quickLook.present(row: selectedRow, among: model.previewRows) },
-                    setReimportSelection: updateReimportSelection
-                )
-                .frame(minWidth: 260, idealWidth: 300)
-                .disabled(isUpdatingReimportSelection)
-            }
+        .inspector(isPresented: $showsFileDetails) {
+            ImportFileInspector(
+                row: selectedRow,
+                quickLookAction: {
+                    if let selectedRow { quickLook.present(row: selectedRow, among: model.previewRows) }
+                },
+                setReimportSelection: updateReimportSelection
+            )
+            .frame(minWidth: 260, idealWidth: 300)
+            .disabled(isUpdatingReimportSelection)
         }
         .onChange(of: model.cardPath) {
             resetFileBrowser()
@@ -79,8 +80,9 @@ struct ImportPreviewView: View {
                     hasExclusions: model.hasCustomImportFileSelection,
                     isEnabled: model.canEditImportFileSelection,
                     change: { model.changeImportFileSelection($0, change: $1) },
-                    reset: { model.resetImportFileSelection() }
+                    applyCustomSelection: { model.applyCustomImportFileSelection($0) }
                 ),
+                showsFileDetails: $showsFileDetails,
                 scrollToFiles: scrollToFiles
             )
             Group {
@@ -97,6 +99,7 @@ struct ImportPreviewView: View {
     private func resetFileBrowser() {
         quickLook.dismiss()
         fileSelection = .init()
+        showsFileDetails = false
     }
 
     private func reviewHeader(openPlan: @escaping () -> Void) -> some View {
@@ -486,16 +489,6 @@ struct ImportPreviewView: View {
                 }
             }
             .disabled(model.isScanBothPlanLocked)
-        }
-    }
-
-    private var inspectorBinding: Binding<Bool> {
-        Binding {
-            selectedRow != nil
-        } set: { isPresented in
-            if !isPresented {
-                fileSelection.rowID = nil
-            }
         }
     }
 

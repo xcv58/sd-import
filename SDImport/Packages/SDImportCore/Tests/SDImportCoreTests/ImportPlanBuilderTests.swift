@@ -326,6 +326,11 @@ struct ImportPlanBuilderTests {
             captureDate: "2026-05-06"
         )
 
+        let video = jobFile(
+            id: 2, filename: "C0001.MP4", relativePath: "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+            mediaKind: .video, captureDate: "2026-05-06"
+        )
+
         let defaultBuilder = ImportPlanBuilder(
             sessions: [
                 session(
@@ -366,8 +371,8 @@ struct ImportPlanBuilderTests {
             volumeName: "CARD"
         )
 
-        let defaultPlan = defaultBuilder.plan(file: file)
-        let optInPlan = optInBuilder.plan(file: file)
+        let defaultPlan = try #require(defaultBuilder.plans(files: [file, video]).first)
+        let optInPlan = try #require(optInBuilder.plans(files: [file, video]).first)
 
         #expect(defaultPlan.willCopy == false)
         #expect(defaultPlan.status == "Unsupported")
