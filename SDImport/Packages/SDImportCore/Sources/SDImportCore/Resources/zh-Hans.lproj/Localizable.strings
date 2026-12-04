@@ -679,3 +679,16 @@
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS 仍不允许访问 %@。请更改该文件夹的权限后重试。";
 "The import reports could not be updated. %@ SD Import will retry on the next launch." = "无法更新导入报告。%@ SD Import 将在下次启动时重试。";
 "Import History could not be updated. %@" = "无法更新导入历史记录。%@";
+
+/* File selection in Review Import */
+"All new files" = "所有新文件";
+"Choose dates" = "选择日期";
+"Choose files" = "选择文件";
+"Files to copy" = "要复制的文件";
+"Clear selection" = "清除选择";
+"Select all" = "全选";
+"Partially selected" = "部分选中";
+"Selected" = "已选中";
+"Not selected" = "未选中";
+"Copy %@" = "复制%@";
+"Space" = "空格键";

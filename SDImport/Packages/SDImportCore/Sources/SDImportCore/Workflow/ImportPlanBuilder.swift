@@ -103,6 +103,7 @@ public struct ImportFilePlan: Equatable, Sendable {
     public let disposition: ImportPlanDisposition
     public let destinationPath: String?
     public let isInsta360RescanMember: Bool
+    public let isExcludedByFileSelection: Bool
 
     public var status: String { disposition.title }
 
@@ -111,13 +112,15 @@ public struct ImportFilePlan: Equatable, Sendable {
         willCopy: Bool,
         disposition: ImportPlanDisposition,
         destinationPath: String?,
-        isInsta360RescanMember: Bool = false
+        isInsta360RescanMember: Bool = false,
+        isExcludedByFileSelection: Bool = false
     ) {
         self.update = update
         self.willCopy = willCopy
         self.disposition = disposition
         self.destinationPath = destinationPath
         self.isInsta360RescanMember = isInsta360RescanMember
+        self.isExcludedByFileSelection = isExcludedByFileSelection
     }
 }
 
@@ -137,6 +140,7 @@ public struct ImportPlanBuilder: Sendable {
     private let insta360Recovery: Insta360RescanRecovery?
     private let useOriginalInsta360Folders: Bool
     private let hiddenSessions: [String: ImportPlanSession]
+    private let excludedFileIDs: Set<Int64>
 
     public init(
         sessions: [ImportPlanSession],
@@ -148,7 +152,8 @@ public struct ImportPlanBuilder: Sendable {
         volumeName: String?,
         insta360Recovery: Insta360RescanRecovery? = nil,
         useOriginalInsta360Folders: Bool = true,
-        hiddenSessions: [String: ImportPlanSession] = [:]
+        hiddenSessions: [String: ImportPlanSession] = [:],
+        excludedFileIDs: Set<Int64> = []
     ) {
         self.sessions = sessions
         self.mediaSelection = mediaSelection
@@ -160,6 +165,7 @@ public struct ImportPlanBuilder: Sendable {
         self.insta360Recovery = insta360Recovery
         self.useOriginalInsta360Folders = useOriginalInsta360Folders
         self.hiddenSessions = hiddenSessions
+        self.excludedFileIDs = excludedFileIDs
     }
 
     public func updates(files: [JobFileRecord]) -> [JobFilePlanUpdate] {
@@ -171,9 +177,15 @@ public struct ImportPlanBuilder: Sendable {
         var recordingMasterBySourcePath: [String: JobFileRecord] = [:]
         var recordingIDBySourcePath: [String: String] = [:]
         var completedFolderBySourcePath: [String: URL] = [:]
+        var excludedIDs = excludedFileIDs
         for group in groups {
             guard let master = group.masterFiles.first else {
                 continue
+            }
+            // A recording stays intact even if a caller excludes only one of its lens files.
+            let memberIDs = group.files.compactMap(\.id)
+            if !excludedFileIDs.isDisjoint(with: memberIDs) {
+                excludedIDs.formUnion(memberIDs)
             }
             let completed = insta360Recovery?.recording(for: master.sourcePath)?.completedFolder(for: group.masterFiles)
             for file in group.files {
@@ -189,6 +201,7 @@ public struct ImportPlanBuilder: Sendable {
                 insta360RecordingMaster: recordingMasterBySourcePath[$0.sourcePath],
                 completedInsta360Folder: completedFolderBySourcePath[$0.sourcePath],
                 refreshedHistoryMatch: $0.id.flatMap { refreshedHistory[$0] },
+                excludedByFileSelection: $0.id.map(excludedIDs.contains) == true,
                 reservedDestinationPaths: &reservedDestinationPaths
             )
         }
@@ -272,6 +285,7 @@ public struct ImportPlanBuilder: Sendable {
         return plan(
             file: file,
             insta360RecordingMaster: nil,
+            excludedByFileSelection: file.id.map(excludedFileIDs.contains) == true,
             reservedDestinationPaths: &reservedDestinationPaths
         )
     }
@@ -281,6 +295,7 @@ public struct ImportPlanBuilder: Sendable {
         insta360RecordingMaster: JobFileRecord?,
         completedInsta360Folder: URL? = nil,
         refreshedHistoryMatch: ImportHistoryMatch? = nil,
+        excludedByFileSelection: Bool,
         reservedDestinationPaths: inout Set<String>
     ) -> ImportFilePlan {
         guard let id = file.id else {
@@ -351,27 +366,9 @@ public struct ImportPlanBuilder: Sendable {
         }
 
         guard included else {
-            return ImportFilePlan(
-                update: JobFilePlanUpdate(
-                    id: id,
-                    decision: file.decision,
-                    destinationDirectory: nil,
-                    plannedDestinationPath: nil,
-                    copyStatus: .skipped,
-                    error: "excluded_by_import_selection"
-                ),
-                willCopy: false,
-                disposition: .excluded,
-                destinationPath: nil
-            )
+            return Self.excludedPlan(file: file, id: id)
         }
 
-        let recovery = insta360Recovery?.recording(for: file.sourcePath)
-        if let recovery, !recovery.allMastersPresent {
-            return ImportFilePlan(
-                update: nil, willCopy: false, disposition: .notReady, destinationPath: nil
-            )
-        }
         let knownSource: KnownFileSource?
         let historyMatched: Bool
         switch refreshedHistoryMatch {
@@ -385,6 +382,7 @@ public struct ImportPlanBuilder: Sendable {
             knownSource = file.knownSource
             historyMatched = file.decision == .known && file.knownSource != .destination
         }
+        let recovery = insta360Recovery?.recording(for: file.sourcePath)
         let knownFromImportHistory = recovery == nil && historyMatched && file.reimportRequested != true
         if knownFromImportHistory && !isInsta360RecordingFile {
             return ImportFilePlan(
@@ -403,6 +401,15 @@ public struct ImportPlanBuilder: Sendable {
             )
         }
 
+        if excludedByFileSelection {
+            return Self.excludedPlan(file: file, id: id, byFileSelection: true)
+        }
+
+        if let recovery, !recovery.allMastersPresent {
+            return ImportFilePlan(
+                update: nil, willCopy: false, disposition: .notReady, destinationPath: nil
+            )
+        }
         let planner = DestinationPlanner()
         let destinationMediaKind: MediaKind
         if isInsta360RecordingFile {
@@ -479,6 +486,19 @@ public struct ImportPlanBuilder: Sendable {
             isSupportFile: isFootageSupportFile || isInsta360Proxy,
             isInsta360RescanMember: recovery != nil,
             reservedDestinationPaths: &reservedDestinationPaths
+        )
+    }
+
+    private static func excludedPlan(
+        file: JobFileRecord, id: Int64, byFileSelection: Bool = false
+    ) -> ImportFilePlan {
+        ImportFilePlan(
+            update: JobFilePlanUpdate(
+                id: id, decision: file.decision, destinationDirectory: nil, plannedDestinationPath: nil,
+                copyStatus: .skipped, error: "excluded_by_import_selection"
+            ),
+            willCopy: false, disposition: .excluded, destinationPath: nil,
+            isExcludedByFileSelection: byFileSelection
         )
     }
 

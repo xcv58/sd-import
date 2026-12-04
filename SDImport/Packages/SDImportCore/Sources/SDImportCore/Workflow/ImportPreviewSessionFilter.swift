@@ -112,6 +112,9 @@ public struct ImportPreviewSessionFilter: Sendable {
         organizationPreset: ImportOrganizationPreset,
         folderGrouping: ImportFolderGrouping
     ) -> Bool {
+        if plan.isExcludedByFileSelection && folderGrouping == .oneShootFolder {
+            return false
+        }
         if plan.willCopy {
             return true
         }

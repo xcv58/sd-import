@@ -632,6 +632,13 @@ struct ImportPlanBuilderTests {
 
         #expect(excludedPlans.map(\.disposition) == [.excluded, .excluded, .excluded])
 
+        let handpickedPlans = ImportPlanBuilder(
+            sessions: [], organizationPreset: .classicDatedFolders, roots: roots,
+            fallbackLocation: "Singapore Trip", volumeName: "CARD", excludedFileIDs: [2]
+        ).plans(files: [master00, master10, proxy11])
+        #expect(handpickedPlans.allSatisfy { $0.isExcludedByFileSelection })
+        #expect(handpickedPlans.allSatisfy { !$0.willCopy && $0.update?.copyStatus == .skipped })
+
         let includedPlans = ImportPlanBuilder(
             sessions: [
                 session(date: "2026-05-05", label: "Singapore Trip", photoCount: 0, videoCount: 1, includeVideos: true),

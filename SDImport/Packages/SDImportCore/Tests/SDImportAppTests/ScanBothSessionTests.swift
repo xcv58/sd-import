@@ -1012,6 +1012,43 @@ struct ScanBothSessionTests {
         }
     }
 
+    @Test("Scan Both copies the reviewed selection across both volumes")
+    func copiesOnlySelectedFilesFromBothVolumes() async throws {
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            for (folder, filenames) in [
+                (internalFolder, ["KeepInternal.jpg", "SkipInternal.jpg"]),
+                (cardFolder, ["KeepCard.jpg", "SkipCard.jpg"])
+            ] {
+                for filename in filenames {
+                    let url = folder.appendingPathComponent(filename)
+                    try Data(filename.utf8).write(to: url)
+                }
+            }
+        }) { model, _, _ in
+            let review = try #require(model.scanBothSession?.sharedReview)
+            let rows = review.volumes.values.flatMap(\.rows)
+            let excluded = Set(rows.filter { $0.filename.hasPrefix("Skip") }.map(\.id))
+            try #require(excluded.count == 2)
+            model.changeImportFileSelection(excluded, change: .exclude)
+            #expect(model.hasCustomImportFileSelection)
+            model.resetImportFileSelection()
+            #expect(!model.hasCustomImportFileSelection)
+            #expect(model.scanBothSession?.sharedReview?.volumes.values.flatMap(\.rows).count(where: \.willCopy) == 4)
+            model.changeImportFileSelection(excluded, change: .exclude)
+
+            let session = try #require(model.scanBothSession)
+            let selectedReview = try #require(session.sharedReview)
+            #expect(selectedReview.totals(in: session).copyFiles == 2)
+            let folders = Set(selectedReview.volumes.values.flatMap(\.paths))
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+
+            #expect(model.scanBothSession?.entries.compactMap(\.result).map(\.importedFiles) == [1, 1])
+            let files = try folders.flatMap { try FileManager.default.contentsOfDirectory(atPath: $0) }
+            #expect(Set(files) == ["KeepInternal.jpg", "KeepCard.jpg"])
+        }
+    }
+
     @Test("the shared review stops before any copy if only one volume would fit")
     func blocksWhenCombinedSpaceDoesNotFit() async throws {
         try await withScannedInlinePlans(destinationCapacity: { path in

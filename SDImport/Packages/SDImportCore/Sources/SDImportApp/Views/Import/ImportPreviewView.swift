@@ -20,9 +20,11 @@ struct ImportPreviewView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            reviewHeader
-            ScrollViewReader { scroll in
+        ScrollViewReader { scroll in
+            VStack(spacing: 0) {
+                reviewHeader {
+                    scroll.scrollTo(ImportFileBrowser.ScrollTarget.plan, anchor: .top)
+                }
                 AppPage(status: model.folderAccessFeedback?.text, statusRole: .error, maxContentWidth: .infinity) {
                     previewContent.disabled(isUpdatingReimportSelection)
                 }
@@ -34,10 +36,7 @@ struct ImportPreviewView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if model.previewTotals.copyFiles > 0 {
-                ImportReviewFooter()
-                    .environmentObject(model)
-            }
+            ImportReviewFooter()
         }
         .inspector(isPresented: inspectorBinding) {
             if let selectedRow {
@@ -69,16 +68,25 @@ struct ImportPreviewView: View {
                 allowsRescan: model.currentSummary.map { !model.needsRescan($0.jobID) } == true,
                 compact: true
             )
-            if model.previewTotals.copyFiles == 0 {
-                zeroCopyCard
-            } else {
-                importPlanCard
-            }
             ImportFileBrowser(
                 selection: $fileSelection, rows: model.previewRows, copyCount: model.previewTotals.copyFiles,
                 reimportAction: { _ in updateReimportSelection },
-                showQuickLook: { quickLook.present(row: $0, among: model.previewRows) }
+                showQuickLook: { quickLook.present(row: $0, among: model.previewRows) },
+                copySelection: .init(
+                    hasExclusions: model.hasCustomImportFileSelection,
+                    isEnabled: model.canEditImportFileSelection,
+                    change: { model.changeImportFileSelection($0, change: $1) },
+                    reset: { model.resetImportFileSelection() }
+                )
             )
+            Group {
+                if model.previewTotals.copyFiles == 0, !model.hasCustomImportFileSelection {
+                    zeroCopyCard
+                } else {
+                    importPlanCard
+                }
+            }
+            .id(ImportFileBrowser.ScrollTarget.plan)
         }
     }
 
@@ -87,7 +95,7 @@ struct ImportPreviewView: View {
         fileSelection = .init()
     }
 
-    private var reviewHeader: some View {
+    private func reviewHeader(openPlan: @escaping () -> Void) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.tr("Review import"))
@@ -113,8 +121,9 @@ struct ImportPreviewView: View {
                 .disabled(isUpdatingReimportSelection)
             }
 
-            ImportReviewPrimaryAction()
-                .environmentObject(model)
+            Button(L10n.tr("Import Plan"), action: openPlan)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("import.review.show-plan")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -705,11 +714,7 @@ private struct ImportReviewFooter: View {
 
             Spacer(minLength: 12)
 
-            if model.canImportPlannedFiles {
-                Text(L10n.tr("Press Return to start"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            ImportReviewPrimaryAction()
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 10)

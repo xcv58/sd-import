@@ -177,6 +177,7 @@ public struct ImportDraft: Equatable, Sendable {
     public var folderGrouping: ImportFolderGrouping
     public var sessions: [ImportPlanSession]
     public var hiddenSessions: [String: ImportPlanSession]
+    public var excludedFileIDs: Set<Int64>
 
     public init(
         sourcePath: String,
@@ -188,7 +189,8 @@ public struct ImportDraft: Equatable, Sendable {
         destinationLayout: ImportDestinationLayout,
         folderGrouping: ImportFolderGrouping,
         sessions: [ImportPlanSession] = [],
-        hiddenSessions: [String: ImportPlanSession] = [:]
+        hiddenSessions: [String: ImportPlanSession] = [:],
+        excludedFileIDs: Set<Int64> = []
     ) {
         self.sourcePath = sourcePath
         self.photosPath = photosPath
@@ -200,5 +202,6 @@ public struct ImportDraft: Equatable, Sendable {
         self.folderGrouping = folderGrouping
         self.sessions = sessions
         self.hiddenSessions = hiddenSessions
+        self.excludedFileIDs = excludedFileIDs
     }
 }

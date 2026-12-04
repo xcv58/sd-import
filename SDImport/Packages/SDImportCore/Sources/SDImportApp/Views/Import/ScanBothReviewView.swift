@@ -42,10 +42,17 @@ struct ScanBothReviewView: View {
         ScrollViewReader { scroll in
             AppPage(maxContentWidth: .infinity) {
                 LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
-                    heading
-                    sharedPlan
-                    volumeSummaries
+                    HStack {
+                        heading
+                        Spacer(minLength: 12)
+                        Button(L10n.tr("Import Plan")) {
+                            scroll.scrollTo(ImportFileBrowser.ScrollTarget.plan, anchor: .top)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                     if !fileEntries.isEmpty { files }
+                    sharedPlan.id(ImportFileBrowser.ScrollTarget.plan)
+                    volumeSummaries
                     if AppDistribution.current.supportsSourceEjection {
                         SourceEjectionControl(
                             sourceName: session.deviceName,
@@ -166,7 +173,13 @@ struct ScanBothReviewView: View {
             showQuickLook: { row in
                 if let entry = entriesByRowID[row.id] { showQuickLook(row, on: entry) }
             },
-            sourceNames: names, sourceFilter: fileSourceFilter
+            sourceNames: names, sourceFilter: fileSourceFilter,
+            copySelection: .init(
+                hasExclusions: model.hasCustomImportFileSelection,
+                isEnabled: model.canEditImportFileSelection,
+                change: { model.changeImportFileSelection($0, change: $1) },
+                reset: { model.resetImportFileSelection() }
+            )
         )
         .disabled(isBusy)
     }

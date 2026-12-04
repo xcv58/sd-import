@@ -36,7 +36,7 @@ struct ScanBothReview {
         func displayRows(isSkipped: Bool) -> [ImportPreviewRow] {
             guard isSkipped else { return rows }
             return rows.map { row in
-                guard row.willCopy || row.disposition.attention >= .attention else { return row }
+                guard row.willCopy || row.isExcludedByFileSelection || row.disposition.attention >= .attention else { return row }
                 return ImportPreviewRow(
                     id: row.id, filename: row.filename, date: row.date,
                     modificationDateString: row.modificationDateString, mediaKind: row.mediaKind,
@@ -52,6 +52,7 @@ struct ScanBothReview {
     var mediaSelection: ImportMediaSelection
     var folderGrouping: ImportFolderGrouping
     var includeSidecars = false
+    var excludedFileIDs: Set<Int64> = []
     var sources: [UUID: Source] = [:]
     var volumes: [UUID: VolumePlan] = [:]
     var sessions: [ImportPlanSession] = []

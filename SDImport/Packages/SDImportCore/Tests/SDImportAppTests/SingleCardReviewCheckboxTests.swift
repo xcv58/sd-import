@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import SDImportCore
 import SwiftUI
 import XCTest
 
@@ -32,16 +33,16 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         window.displayIfNeeded()
 
         let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
-        let review = try XCTUnwrap(waitForElement {
+        let review = try XCTUnwrap(waitForValue {
             let windows = attribute(kAXWindowsAttribute, of: app) as? [AXUIElement] ?? []
             return windows.first { attribute(kAXTitleAttribute, of: $0) as? String == window.title }
         }, "The test's review window must be accessible")
-        let checkbox = try XCTUnwrap(waitForElement { supportFilesCheckbox(in: review) },
+        let checkbox = try XCTUnwrap(waitForValue { supportFilesCheckbox(in: review) },
                                     "Missing support-files checkbox in the review")
         XCTAssertEqual(attribute(kAXRoleAttribute, of: checkbox) as? String, kAXCheckBoxRole)
         XCTAssertEqual(attribute(kAXValueAttribute, of: checkbox) as? Int, 0)
         XCTAssertEqual(AXUIElementPerformAction(checkbox, kAXPressAction as CFString), .success)
-        let checked = waitForElement {
+        let checked: AXUIElement? = waitForValue {
             guard let updated = supportFilesCheckbox(in: review),
                   attribute(kAXValueAttribute, of: updated) as? Int == 1 else { return nil }
             return updated
@@ -50,7 +51,112 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         XCTAssertEqual(Set(model.previewRows.filter(\.willCopy).map(\.filename)), ["Clip.mp4", "Clip.xml"])
     }
 
-    private func waitForElement(_ find: () -> AXUIElement?) -> AXUIElement? {
+    func testChooseDatesAndFilesInList() async throws {
+        try await assertCopySelection(previewMode: "list")
+    }
+
+    func testChooseDatesAndFilesInGrid() async throws {
+        try await assertCopySelection(previewMode: "grid")
+    }
+
+    private func assertCopySelection(previewMode: String) async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("First.jpg", first), ("Second.jpg", first),
+            ("Other.jpg", first.addingTimeInterval(300_000))
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let other = try XCTUnwrap(model.previewRows.first { $0.filename == "Other.jpg" })
+        let second = try XCTUnwrap(model.previewRows.first { $0.filename == "Second.jpg" })
+
+        let suite = "ImportCopySelectionTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(previewMode, forKey: "SDImport.importPreviewMode")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        NSApplication.shared.finishLaunching()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1050),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = suite
+        window.contentView = NSHostingView(rootView: ImportPreviewView()
+            .defaultAppStorage(defaults)
+            .environmentObject(model)
+            .environmentObject(fixture.purchaseManager)
+            .environment(\.accessibilityEnabled, true))
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        window.displayIfNeeded()
+
+        let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let review = try XCTUnwrap(waitForValue {
+            (attribute(kAXWindowsAttribute, of: app) as? [AXUIElement])?.first {
+                attribute(kAXTitleAttribute, of: $0) as? String == suite
+            }
+        })
+
+        func assertQueued(_ names: Set<String>, line: UInt = #line) {
+            let actual = waitForValue {
+                let queued = Set(model.previewRows.filter(\.willCopy).map(\.filename))
+                return queued == names ? queued : nil
+            }
+            XCTAssertEqual(
+                actual, names, "Actual queue: \(model.previewRows.filter(\.willCopy).map(\.filename))", line: line
+            )
+        }
+
+        try press(in: review, label: L10n.tr("Choose dates"))
+        try press(in: review, identifier: "import.review.choose-date.\(other.date)")
+        assertQueued(["First.jpg", "Second.jpg"])
+        try press(in: review, label: L10n.tr("Choose files"))
+        let otherCheckbox = "import.review.choose-file.\(other.id)"
+        assertSelectionValue(L10n.tr("Not selected"), in: review, identifier: otherCheckbox)
+        try press(in: review, identifier: "import.review.choose-file.\(second.id)")
+        assertQueued(["First.jpg"])
+        assertSelectionValue(L10n.tr("Partially selected"), in: review, identifier: "import.review.choose-date.\(second.date)")
+        try press(in: review, identifier: otherCheckbox)
+        assertQueued(["First.jpg", "Other.jpg"])
+        assertSelectionValue(L10n.tr("Selected"), in: review, identifier: otherCheckbox)
+        try press(in: review, label: L10n.tr("All new files"))
+        assertQueued(["First.jpg", "Second.jpg", "Other.jpg"])
+    }
+
+    private func assertSelectionValue(
+        _ expected: String, in review: AXUIElement, identifier: String, line: UInt = #line
+    ) {
+        let matched = waitForValue {
+            find(in: review) {
+                attribute(kAXIdentifierAttribute, of: $0) as? String == identifier
+                    && attribute(kAXValueAttribute, of: $0) as? String == expected
+            }
+        }
+        XCTAssertNotNil(matched, "Expected \(expected) for \(identifier)", line: line)
+    }
+
+    private func press(in review: AXUIElement, identifier: String? = nil, label: String? = nil) throws {
+        let target = try XCTUnwrap(waitForValue {
+            find(in: review) { element in
+                if let identifier { return attribute(kAXIdentifierAttribute, of: element) as? String == identifier }
+                return attribute(kAXRoleAttribute, of: element) as? String == kAXButtonRole
+                    && [kAXTitleAttribute, kAXDescriptionAttribute].contains {
+                        attribute($0, of: element) as? String == label
+                    }
+            }
+        }, "Missing \(identifier ?? label ?? "control") in the review window")
+        XCTAssertEqual(AXUIElementPerformAction(target, kAXPressAction as CFString), .success)
+    }
+
+    private func find(in element: AXUIElement, matching: (AXUIElement) -> Bool) -> AXUIElement? {
+        if matching(element) { return element }
+        let children = attribute(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
+        for child in children {
+            if let result = find(in: child, matching: matching) { return result }
+        }
+        return nil
+    }
+
+    private func waitForValue<Value>(_ find: () -> Value?) -> Value? {
         let deadline = ContinuousClock.now + .seconds(3)
         repeat {
             if let element = find() { return element }
@@ -60,14 +166,9 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
     }
 
     private func supportFilesCheckbox(in element: AXUIElement) -> AXUIElement? {
-        if attribute(kAXIdentifierAttribute, of: element) as? String == "import.review.includeSupportFiles" {
-            return element
+        find(in: element) {
+            attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.includeSupportFiles"
         }
-        let children = attribute(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
-        for child in children {
-            if let checkbox = supportFilesCheckbox(in: child) { return checkbox }
-        }
-        return nil
     }
 
     private func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {

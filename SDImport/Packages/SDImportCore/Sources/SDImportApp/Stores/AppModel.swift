@@ -397,6 +397,19 @@ enum ImportPreviewGroupKind: Hashable {
     case insta360Clip
 }
 
+enum ImportFileSelectionChange {
+    case include, exclude, toggle
+
+    func exclusions(_ excluded: Set<Int64>, changing ids: Set<Int64>) -> Set<Int64> {
+        switch self {
+        case .include: excluded.subtracting(ids)
+        case .exclude: excluded.union(ids)
+        case .toggle:
+            excluded.isDisjoint(with: ids) ? excluded.union(ids) : excluded.subtracting(ids)
+        }
+    }
+}
+
 struct ImportPreviewRow: Identifiable, Hashable {
     let id: Int64
     let filename: String
@@ -412,6 +425,23 @@ struct ImportPreviewRow: Identifiable, Hashable {
     let willCopy: Bool
     let size: Int64
     let reimportRequested: Bool
+    var isExcludedByFileSelection: Bool = false
+
+    var canChooseForCopy: Bool {
+        if willCopy || isExcludedByFileSelection { return true }
+        switch disposition {
+        case .filenameConflict, .noDestination: return true
+        case .notReady: return mediaKind != .unsupported || visualGroupKind == .insta360Clip
+        default: return false
+        }
+    }
+
+    var copyUnitKey: String {
+        if visualGroupKind == .insta360Clip, let visualGroupID {
+            return "insta360:\(visualGroupID)"
+        }
+        return "file:\(id)"
+    }
 
     var canReimport: Bool {
         if case .known(let source) = disposition { return source != .destination }
@@ -702,6 +732,7 @@ final class AppModel: ObservableObject {
         }
     }
     private var hiddenPreviewSessions: [String: ImportPreviewSession] = [:]
+    private var excludedImportFileIDs: Set<Int64> = []
     private(set) var previewSupportFileCount = 0
     var includesCameraSupportFiles: Bool {
         get {
@@ -729,6 +760,7 @@ final class AppModel: ObservableObject {
         didSet {
             if currentSummary?.jobID != oldValue?.jobID {
                 hiddenPreviewSessions = [:]
+                excludedImportFileIDs = []
             }
         }
     }
@@ -1699,7 +1731,8 @@ final class AppModel: ObservableObject {
             destinationLayout: destinationLayout,
             folderGrouping: folderGrouping,
             sessions: previewSessions,
-            hiddenSessions: hiddenPreviewSessions
+            hiddenSessions: hiddenPreviewSessions,
+            excludedFileIDs: excludedImportFileIDs
         )
     }
 
@@ -1868,7 +1901,7 @@ final class AppModel: ObservableObject {
     }
 
     var previewAttentionCount: Int {
-        Dictionary(grouping: previewRows, by: previewUnitKey(for:))
+        Dictionary(grouping: previewRows, by: \.copyUnitKey)
             .values
             .filter { rows in
                 rows.contains { $0.disposition.attention >= .attention }
@@ -2350,7 +2383,8 @@ final class AppModel: ObservableObject {
             volumeName: currentSummary.volumeName,
             insta360Recovery: insta360RescanRecovery,
             useOriginalInsta360Folders: useOriginalInsta360Folders,
-            hiddenSessions: hiddenSessions ?? hiddenPreviewSessions
+            hiddenSessions: hiddenSessions ?? hiddenPreviewSessions,
+            excludedFileIDs: excludedImportFileIDs
         )
         let plans = builder.plans(files: files, refreshedHistory: isReviewingScanBothVolume ? scanBothReviewHistory : [:])
         return (builder, plans)
@@ -2423,7 +2457,8 @@ final class AppModel: ObservableObject {
                 visualGroupKind: visualGroups[id]?.kind,
                 willCopy: plan.willCopy,
                 size: file.size,
-                reimportRequested: file.reimportRequested == true
+                reimportRequested: file.reimportRequested == true,
+                isExcludedByFileSelection: plan.isExcludedByFileSelection
             )
         }
     }
@@ -2450,7 +2485,7 @@ final class AppModel: ObservableObject {
     }
 
     private func buildPreviewTotals(rows: [ImportPreviewRow]) -> ImportPreviewTotals {
-        let units = Dictionary(grouping: rows, by: previewUnitKey(for:))
+        let units = Dictionary(grouping: rows, by: \.copyUnitKey)
         return ImportPreviewTotals(
             copyFiles: units.values.filter { $0.contains(where: \.willCopy) }.count,
             skippedFiles: units.values.filter { !$0.contains(where: \.willCopy) }.count,
@@ -2458,13 +2493,6 @@ final class AppModel: ObservableObject {
                 row.willCopy ? total + row.size : total
             }
         )
-    }
-
-    private func previewUnitKey(for row: ImportPreviewRow) -> String {
-        if row.visualGroupKind == .insta360Clip, let groupID = row.visualGroupID {
-            return "insta360:\(groupID)"
-        }
-        return "file:\(row.id)"
     }
 
     private func buildPreviewDestinationDirectories(
@@ -2483,7 +2511,7 @@ final class AppModel: ObservableObject {
                     path: path,
                     root: rootAndRelativePath.root,
                     relativePath: rootAndRelativePath.relativePath,
-                    fileCount: Set(rows.map(previewUnitKey(for:))).count,
+                    fileCount: Set(rows.map(\.copyUnitKey)).count,
                     byteCount: rows.reduce(Int64(0)) { $0 + $1.size }
                 )
             }
@@ -2735,6 +2763,65 @@ final class AppModel: ObservableObject {
         }
 
         return plan
+    }
+
+    var hasCustomImportFileSelection: Bool {
+        if let review = scanBothSession?.sharedReview, !isReviewingScanBothVolume {
+            return !review.excludedFileIDs.isEmpty
+        }
+        return !excludedImportFileIDs.isEmpty
+    }
+
+    var canEditImportFileSelection: Bool {
+        guard !isWorking, !isEjectingSource, !isScanBothPlanLocked, importUIPhase == .review else { return false }
+        if let currentSummary { return !needsRescan(currentSummary.jobID) }
+        return scanBothSession?.sharedReview != nil && scanBothSession?.destinationRoot?.matches() == true
+    }
+
+    func changeImportFileSelection(_ fileIDs: Set<Int64>, change: ImportFileSelectionChange) {
+        guard canEditImportFileSelection else { return }
+        if let session = scanBothSession, let review = session.sharedReview, !isReviewingScanBothVolume {
+            let ids = session.entries.filter {
+                $0.awaitsImport && !session.isDisconnected($0) && $0.jobID.map { !needsRescan($0) } == true
+            }.reduce(into: Set<Int64>()) { ids, entry in
+                guard let rows = review.volumes[entry.id]?.rows else { return }
+                ids.formUnion(Self.copySelectionIDs(fileIDs, in: rows))
+            }
+            let excluded = change.exclusions(review.excludedFileIDs, changing: ids)
+            if excluded != review.excludedFileIDs {
+                updateSharedScanBothReview(\.excludedFileIDs, to: excluded)
+            }
+        } else {
+            let ids = Self.copySelectionIDs(fileIDs, in: previewRows)
+            let excluded = change.exclusions(excludedImportFileIDs, changing: ids)
+            updateImportFileExclusions(excluded)
+        }
+    }
+
+    func resetImportFileSelection() {
+        guard canEditImportFileSelection, hasCustomImportFileSelection else { return }
+        if scanBothSession?.sharedReview != nil, !isReviewingScanBothVolume {
+            updateSharedScanBothReview(\.excludedFileIDs, to: [])
+        } else {
+            updateImportFileExclusions([])
+        }
+    }
+
+    private static func copySelectionIDs(_ requested: Set<Int64>, in rows: [ImportPreviewRow]) -> Set<Int64> {
+        let selected = rows.filter { requested.contains($0.id) && $0.canChooseForCopy }
+        let recordings = Set(selected.compactMap { $0.visualGroupKind == .insta360Clip ? $0.visualGroupID : nil })
+        var ids = Set(selected.map(\.id))
+        for row in rows where row.visualGroupKind == .insta360Clip {
+            if let group = row.visualGroupID, recordings.contains(group) { ids.insert(row.id) }
+        }
+        return ids
+    }
+
+    private func updateImportFileExclusions(_ excluded: Set<Int64>) {
+        guard excluded != excludedImportFileIDs else { return }
+        excludedImportFileIDs = excluded
+        folderAccessFeedback = nil
+        rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location)
     }
 
     func setReimportSelection(_ fileIDs: Set<Int64>, requested: Bool, volumeID: UUID? = nil) {
@@ -3664,7 +3751,7 @@ final class AppModel: ObservableObject {
             organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
             roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
             fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
-            hiddenSessions: review.hiddenSessions
+            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.excludedFileIDs
         )
     }
 
@@ -3685,7 +3772,8 @@ final class AppModel: ObservableObject {
             sourcePath: summary.mountPath, photosPath: root.url.path, videosPath: root.url.path,
             shootName: review.shootName, workflowProfile: review.mediaSelection == .videosOnly ? .footageBackup : .mixedShootSession,
             mediaSelection: review.mediaSelection, destinationLayout: review.destinationLayout,
-            folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions
+            folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions,
+            excludedFileIDs: review.excludedFileIDs
         )
         let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
         let plans = builder.plans(files: source.files, refreshedHistory: source.history)
@@ -3967,6 +4055,7 @@ final class AppModel: ObservableObject {
         insta360RescanRecovery = insta360Recovery.flatMap { $0.isEmpty ? nil : $0 }
         self.rescanContext = rescanContext
         currentSummary = summary
+        excludedImportFileIDs = draft?.excludedFileIDs ?? []
         if isReviewingScanBothVolume {
             validatePaths()
         }

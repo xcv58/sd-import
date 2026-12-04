@@ -57,6 +57,56 @@ struct SingleCardReviewTests {
         }
     }
 
+    @Test("Date and file choices determine exactly which files are copied")
+    func copiesOnlyTheChosenFiles() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("KeepFirst.jpg", first), ("SkipFirst.jpg", first),
+            ("SkipMiddle.jpg", first.addingTimeInterval(300_000)),
+            ("KeepLast.jpg", first.addingTimeInterval(600_000))
+        ])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        #expect(model.previewTotals.copyFiles == 4)
+        let rows = model.previewRows
+        let days = Set(rows.map(\.date)).sorted()
+        try #require(days.count == 3)
+        let omit = try #require(rows.first { $0.filename == "SkipFirst.jpg" })
+
+        model.changeImportFileSelection(Set(rows.map(\.id)), change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        #expect(!model.canImportPlannedFiles)
+        #expect(model.previewRows.allSatisfy { $0.isExcludedByFileSelection })
+        for day in [days[0], days[2]] {
+            model.changeImportFileSelection(Set(rows.filter { $0.date == day }.map(\.id)), change: .include)
+        }
+        #expect(model.previewTotals.copyFiles == 3)
+        model.changeImportFileSelection([omit.id], change: .exclude)
+        #expect(model.previewSessions.map(\.date) == [days[0], days[2]])
+
+        model.folderGrouping = .byDay
+        model.folderGroupingDidChange()
+        let planned = model.previewRows.filter(\.willCopy)
+        #expect(Set(planned.map(\.filename)) == ["KeepFirst.jpg", "KeepLast.jpg"])
+        #expect(model.previewTotals.copyBytes == planned.reduce(0) { $0 + $1.size })
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.result.failedFiles == 0)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        #expect(Set(copied.map(\.filename)) == ["KeepFirst.jpg", "KeepLast.jpg"])
+        #expect(receipt.files.filter { $0.error == "excluded_by_import_selection" }.count == 2)
+        for file in copied {
+            let path = try #require(file.finalDestinationPath)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(file.filename.utf8))
+        }
+        let diskFiles = FileManager.default.enumerator(atPath: fixture.destination.path)?
+            .compactMap { $0 as? String }.filter { $0.hasSuffix(".jpg") } ?? []
+        #expect(Set(diskFiles.map { URL(fileURLWithPath: $0).lastPathComponent }) == ["KeepFirst.jpg", "KeepLast.jpg"])
+    }
+
     @Test("Switching media types uses the selected files' dates for the One Shoot folder",
           arguments: [ImportMediaSelection.photosOnly, .photosAndVideos])
     func oneShootDatesAfterChangingMedia(to selection: ImportMediaSelection) async throws {
