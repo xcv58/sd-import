@@ -47,10 +47,14 @@ struct ManualImportView: View {
     }
 
     private var sourcePage: some View {
-        AppPage(status: visibleStatus) {
+        let cameras = model.availableSourceDeviceGroups.filter { $0.volumes.count == 2 }
+        return AppPage(status: visibleStatus) {
             VStack(alignment: .leading, spacing: 18) {
                 phaseHeading(L10n.tr("Choose a source"), detail: L10n.tr("Select a card or folder, then scan it before anything is copied."))
-                sourceSection
+                ForEach(cameras) { camera in
+                    cameraSourceSection(camera)
+                }
+                sourceSection(hasCameraChoices: !cameras.isEmpty)
             }
         }
     }
@@ -269,17 +273,17 @@ struct ManualImportView: View {
         return model.statusMessage
     }
 
-    private var sourceSection: some View {
+    private func sourceSection(hasCameraChoices: Bool) -> some View {
         AppSection(L10n.tr("Source"), systemImage: "externaldrive") {
             SourceField()
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    sourceActions
+                    sourceActions(hasCameraChoices: hasCameraChoices)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    sourceActions
+                    sourceActions(hasCameraChoices: hasCameraChoices)
                 }
             }
         }
@@ -287,17 +291,25 @@ struct ManualImportView: View {
         .disabled(model.isWorking || model.isEjectingSource)
     }
 
-    private var sourceActions: some View {
+    private var scanSourceButton: some View {
+        Button {
+            model.scan()
+        } label: {
+            Label(scanButtonTitle, systemImage: model.sourceNeedsAccess ? "lock.open" : "magnifyingglass")
+        }
+        .keyboardShortcut(.return, modifiers: [.command])
+        .disabled(!model.canStartScan)
+        .accessibilityIdentifier("import.scan")
+    }
+
+    @ViewBuilder
+    private func sourceActions(hasCameraChoices: Bool) -> some View {
         Group {
-            Button {
-                model.scan()
-            } label: {
-                Label(scanButtonTitle, systemImage: model.sourceNeedsAccess ? "lock.open" : "magnifyingglass")
+            if hasCameraChoices {
+                scanSourceButton.buttonStyle(.bordered)
+            } else {
+                scanSourceButton.buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.return, modifiers: [.command])
-            .disabled(!model.canStartScan)
-            .accessibilityIdentifier("import.scan")
 
             if model.shouldOfferSelectedSourceEjection {
                 Button {
@@ -309,7 +321,33 @@ struct ManualImportView: View {
                 .disabled(!model.canEjectSelectedSource)
                 .accessibilityHint(L10n.tr("Safely unmounts all storage volumes on the selected source device"))
             }
+        }
+    }
 
+    private func cameraSourceSection(_ camera: MountedDeviceGroup) -> some View {
+        AppSection(camera.displayName, systemImage: "camera") {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { cameraScanActions(camera) }
+                VStack(alignment: .leading, spacing: 8) { cameraScanActions(camera) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .disabled(model.isWorking || model.isEjectingSource)
+    }
+
+    @ViewBuilder
+    private func cameraScanActions(_ camera: MountedDeviceGroup) -> some View {
+        Button(L10n.tr("Scan Both")) { model.scanMountedDevice(camera) }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("import.scan-device.\(camera.id)")
+
+        ForEach(camera.volumes, id: \.mountPath) { volume in
+            let name = camera.volumes.contains {
+                $0.mountPath != volume.mountPath && $0.name.localizedStandardCompare(volume.name) == .orderedSame
+            } ? L10n.tr("\(volume.name) · \(volume.mountPath)") : volume.name
+            Button(L10n.tr("Scan \(name)")) { model.scanMountedVolume(volume) }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("import.scan-volume.\(volume.mountPath)")
         }
     }
 

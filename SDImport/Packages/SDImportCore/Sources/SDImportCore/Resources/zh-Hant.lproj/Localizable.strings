@@ -682,8 +682,11 @@
 
 /* File selection in Review Import */
 "All new files" = "所有新檔案";
-"Choose dates" = "選擇日期";
 "Choose files" = "選擇檔案";
+"Collapse All" = "全部收合";
+"Expand All" = "全部展開";
+"Collapse %@" = "收合 %@";
+"Expand %@" = "展開 %@";
 "Files to copy" = "要複製的檔案";
 "Clear selection" = "清除選取";
 "Select all" = "全選";

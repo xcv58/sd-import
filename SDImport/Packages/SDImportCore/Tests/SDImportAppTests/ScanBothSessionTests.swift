@@ -1611,12 +1611,24 @@ struct ScanBothSessionTests {
 
     @Test("A source waiting for rescan cannot contribute to shared copy choices")
     func ignoresStaleRowsInSharedCopyChoices() async throws {
-        try await withScannedInlinePlans { model, session, _ in
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            let files = [internalFolder.appendingPathComponent("Internal.jpg"), cardFolder.appendingPathComponent("Card.mp4")]
+            for (index, file) in files.enumerated() {
+                try Data(file.lastPathComponent.utf8).write(to: file)
+                try FileManager.default.setAttributes(
+                    [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 172_800)],
+                    ofItemAtPath: file.path
+                )
+            }
+        }) { model, session, _ in
             let internalID = session.entries[0].id
             let cardID = session.entries[1].id
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
             let stale = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
             let healthy = try #require(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first)
+            try #require(stale.date != healthy.date)
+            #expect(healthy.destinationPath?.contains(stale.date) == true)
             try Data("Changed after scan".utf8).write(to: URL(fileURLWithPath: stale.sourcePath))
             model.startSharedScanBothImports()
             try await waitForImport(model)
@@ -1625,6 +1637,8 @@ struct ScanBothSessionTests {
             #expect(!model.canStartSharedScanBothImports)
             #expect(!model.canReviewFiles(on: current.entries[0], in: current))
             #expect(model.canReviewFiles(on: current.entries[1], in: current))
+            #expect(current.sharedReview?.sessions.map(\.date) == [healthy.date])
+            #expect(current.sharedReview?.volumes[cardID]?.rows.first?.destinationPath?.contains(stale.date) == false)
             model.changeImportFileSelection([stale.id, healthy.id], change: .exclude)
 
             let review = try #require(model.scanBothSession?.sharedReview)
@@ -1641,6 +1655,29 @@ struct ScanBothSessionTests {
             model.changeImportFileSelection(choice.ids, change: .include)
             #expect(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first?.willCopy == true)
             #expect(!model.canStartSharedScanBothImports)
+        }
+    }
+
+    @Test("The manual device action scans both mounted volumes without a prompt", arguments: [true, false])
+    func scansMountedDeviceFromSource(bothStillMounted: Bool) async throws {
+        try await withScannedInlinePlans(start: { model, session in
+            let volumes = session.entries.map(\.volume)
+            model.availableSourceVolumes = volumes
+            let camera = try #require(model.availableSourceDeviceGroups.first)
+            #expect(model.pendingMountPrompt == nil)
+            if !bothStillMounted { model.availableSourceVolumes.removeLast() }
+            model.scanMountedDevice(camera)
+        }) { model, session, _ in
+            #expect(model.pendingMountPrompt == nil)
+            if bothStillMounted {
+                #expect(model.scanBothSession?.entries.map(\.volume) == session.entries.map(\.volume))
+                #expect(model.scanBothSession?.entries.compactMap { $0.summary?.scannedFiles } == [1, 1])
+                #expect(model.scanBothSession?.sharedReview != nil)
+                #expect(model.importUIPhase == .review)
+            } else {
+                #expect(model.scanBothSession == nil)
+                #expect(model.importUIPhase == .source)
+            }
         }
     }
 
@@ -1825,6 +1862,7 @@ struct ScanBothSessionTests {
         destinationCapacity: @escaping DestinationSpaceChecker.CapacityProvider = DestinationSpaceChecker.fileSystemCapacity,
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil,
         populateSources: ((URL, URL) throws -> Void)? = nil,
+        start: ((AppModel, ScanBothSession) throws -> Void)? = nil,
         _ test: @MainActor (AppModel, ScanBothSession, DestinationRoots) async throws -> Void
     ) async throws {
         let manager = FileManager.default
@@ -1865,7 +1903,11 @@ struct ScanBothSessionTests {
         model.importDefaults.photosPath = roots.photosURL.path
         model.importDefaults.videosPath = usesSharedDefault ? roots.photosURL.path : roots.videosURL.path
         model.importDefaults.destinationLayout = .singleLibrary
-        model.beginScanBoth(session)
+        if let start {
+            try start(model, session)
+        } else {
+            model.beginScanBoth(session)
+        }
         try await waitForImport(model)
         try await test(model, session, roots)
     }

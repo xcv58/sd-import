@@ -95,7 +95,8 @@ struct ScanBothReview {
             ImportPreviewTotals(
                 copyFiles: total.copyFiles + volume.copyFiles,
                 skippedFiles: total.skippedFiles + volume.skippedFiles,
-                copyBytes: total.copyBytes + volume.copyBytes
+                copyBytes: total.copyBytes + volume.copyBytes,
+                knownFiles: total.knownFiles + volume.knownFiles
             )
         }
     }

@@ -219,7 +219,7 @@ struct ScanBothReviewView: View {
     }
 
     private var sharedPlan: some View {
-        let includedSources = session.entries.filter { $0.awaitsImport && !session.isDisconnected($0) }
+        let includedSources = session.entries.filter(canReviewFiles(on:))
             .compactMap { review.sources[$0.id] }
         let photoCount = includedSources.reduce(0) { $0 + $1.photoCount }
         let videoCount = includedSources.reduce(0) { $0 + $1.videoCount }

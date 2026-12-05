@@ -682,8 +682,11 @@
 
 /* File selection in Review Import */
 "All new files" = "Todos os arquivos novos";
-"Choose dates" = "Escolher datas";
 "Choose files" = "Escolher arquivos";
+"Collapse All" = "Recolher tudo";
+"Expand All" = "Expandir tudo";
+"Collapse %@" = "Recolher %@";
+"Expand %@" = "Expandir %@";
 "Files to copy" = "Arquivos a copiar";
 "Clear selection" = "Limpar seleção";
 "Select all" = "Selecionar tudo";

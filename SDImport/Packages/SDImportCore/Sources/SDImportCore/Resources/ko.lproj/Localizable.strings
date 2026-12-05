@@ -682,8 +682,11 @@
 
 /* File selection in Review Import */
 "All new files" = "모든 새 파일";
-"Choose dates" = "날짜 선택";
 "Choose files" = "파일 선택";
+"Collapse All" = "모두 접기";
+"Expand All" = "모두 펼치기";
+"Collapse %@" = "%@ 접기";
+"Expand %@" = "%@ 펼치기";
 "Files to copy" = "복사할 파일";
 "Clear selection" = "선택 해제";
 "Select all" = "모두 선택";

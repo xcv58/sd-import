@@ -159,11 +159,11 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         XCTAssertEqual(Set(model.previewRows.filter(\.willCopy).map(\.filename)), ["Clip.mp4", "Clip.xml"])
     }
 
-    func testChooseDatesAndFilesInList() async throws {
+    func testChooseFilesAndCollapseDatesInList() async throws {
         try await assertCopySelection(previewMode: "list")
     }
 
-    func testChooseDatesAndFilesInGrid() async throws {
+    func testChooseFilesAndCollapseDatesInGrid() async throws {
         try await assertCopySelection(previewMode: "grid")
     }
 
@@ -173,6 +173,36 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
 
     func testOptionalSupportFileSelectionInGrid() async throws {
         try await assertSupportFileSelection(previewMode: "grid")
+    }
+
+    func testCollapseAllShowsDatesBeyondFirstPage() async throws {
+        let older = Date(timeIntervalSince1970: 1_700_000_000)
+        let recent = older.addingTimeInterval(300_000)
+        let recentFiles = (0..<101).map { ("Recent-\($0).jpg", recent) }
+        let fixture = try SingleCardReviewFixture(files: recentFiles + [("Older.jpg", older)])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let olderRow = try XCTUnwrap(model.previewRows.first { $0.filename == "Older.jpg" })
+        let recentRow = try XCTUnwrap(model.previewRows.first { $0.filename == "Recent-0.jpg" })
+
+        try withCopySelectionReview(fixture, previewMode: "grid") { review in
+            try press(in: review, label: L10n.tr("Choose files"))
+            let recentDate = "import.review.choose-date.\(recentRow.date)"
+            let olderDate = "import.review.choose-date.\(olderRow.date)"
+            assertSelectionValue(1, in: review, identifier: recentDate)
+            XCTAssertNil(find(in: review, identifier: olderDate))
+            try press(in: review, identifier: "import.review.date-disclosure-all")
+            assertSelectionValue(1, in: review, identifier: olderDate)
+            XCTAssertEqual(model.previewTotals.copyFiles, 102)
+
+            // A whole-date checkbox still controls every file, including files on later pages.
+            try press(in: review, identifier: recentDate)
+            assertSelectionValue(0, in: review, identifier: recentDate)
+            XCTAssertEqual(model.previewRows.filter(\.willCopy).map(\.id), [olderRow.id])
+            try press(in: review, identifier: "import.review.date-disclosure.\(olderRow.date)")
+            assertSelectionValue(1, in: review, identifier: "import.review.choose-file.\(olderRow.id)")
+        }
     }
 
     private func assertSupportFileSelection(previewMode: String) async throws {
@@ -200,14 +230,8 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
             let xmlDate = "import.review.choose-date.\(xml.date)"
             @MainActor func queuedFiles() -> Set<String> { Set(model.previewRows.filter(\.willCopy).map(\.filename)) }
 
-            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.srt", "Clip.xml"])
-            try press(in: review, label: L10n.tr("Choose dates"))
-            try press(in: review, identifier: videoDate)
-            XCTAssertEqual(queuedFiles(), ["Clip.xml"])
-            try press(in: review, identifier: videoDate)
-            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.srt", "Clip.xml"])
-
             try press(in: review, label: L10n.tr("Choose files"))
+            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.srt", "Clip.xml"])
             XCTAssertNotNil(waitForValue {
                 find(in: review) { element in
                     guard attribute(kAXRoleAttribute, of: element) as? String == kAXButtonRole,
@@ -302,18 +326,31 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
             )
         }
 
-        try press(in: review, label: L10n.tr("Choose dates"))
+        try press(in: review, label: L10n.tr("Choose files"))
+        try press(in: review, identifier: "import.review.date-disclosure-all")
+        let otherCheckbox = "import.review.choose-file.\(other.id)"
+        let pairCheckbox = "import.review.choose-file.\(second.id)"
+        assertSelectionValue(1, in: review, identifier: "import.review.choose-date.\(other.date)")
+        XCTAssertNotNil(waitForValue {
+            find(in: review, identifier: otherCheckbox) == nil && find(in: review, identifier: pairCheckbox) == nil
+                ? true : nil
+        }, "Collapse All should hide both dates' file checkboxes")
+        assertQueued(["First.jpg", "Second.jpg", "Second.dng", "Other.jpg"])
         try press(in: review, identifier: "import.review.choose-date.\(other.date)")
         assertQueued(["First.jpg", "Second.jpg", "Second.dng"])
         XCTAssertNil(find(in: review) {
             attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.choose-date.\(raw.date)"
-        }, "Choose dates must keep the pair on one date")
+        }, "The date groups must keep the pair together")
         try press(in: review, identifier: "import.review.choose-date.\(second.date)")
         assertQueued([])
         try press(in: review, identifier: "import.review.choose-date.\(second.date)")
         assertQueued(["First.jpg", "Second.jpg", "Second.dng"])
-        try press(in: review, label: L10n.tr("Choose files"))
-        let otherCheckbox = "import.review.choose-file.\(other.id)"
+        try press(in: review, identifier: "import.review.date-disclosure.\(other.date)")
+        assertSelectionValue(0, in: review, identifier: otherCheckbox)
+        XCTAssertNil(find(in: review, identifier: pairCheckbox))
+        try press(in: review, identifier: "import.review.date-disclosure.\(other.date)")
+        try press(in: review, label: L10n.tr("Expand All"))
+        assertSelectionValue(1, in: review, identifier: pairCheckbox)
         assertSelectionValue(0, in: review, identifier: otherCheckbox)
         if previewMode == "list" {
             let group = try XCTUnwrap(waitForValue {
@@ -341,11 +378,10 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         assertSelectionValue(1, in: review, identifier: otherCheckbox)
         try press(in: review, label: L10n.tr("All new files"))
         assertQueued(["First.jpg", "Second.jpg", "Second.dng", "Other.jpg"])
-        try press(in: review, label: L10n.tr("Choose dates"))
+        try press(in: review, label: L10n.tr("Choose files"))
         assertQueued(["First.jpg", "Other.jpg"])
         assertSelectionValue(2, in: review, identifier: "import.review.choose-date.\(second.date)")
-        try press(in: review, label: L10n.tr("Choose files"))
-        assertSelectionValue(0, in: review, identifier: "import.review.choose-file.\(second.id)")
+        assertSelectionValue(0, in: review, identifier: pairCheckbox)
     }
 
     private func assertSelectionValue(
@@ -383,6 +419,10 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
             if let result = find(in: child, matching: matching) { return result }
         }
         return nil
+    }
+
+    private func find(in element: AXUIElement, identifier: String) -> AXUIElement? {
+        find(in: element) { attribute(kAXIdentifierAttribute, of: $0) as? String == identifier }
     }
 
     private func waitForValue<Value>(_ find: () -> Value?) -> Value? {
