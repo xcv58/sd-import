@@ -682,8 +682,11 @@
 
 /* File selection in Review Import */
 "All new files" = "All new files";
-"Choose dates" = "Choose dates";
 "Choose files" = "Choose files";
+"Collapse All" = "Collapse All";
+"Expand All" = "Expand All";
+"Collapse %@" = "Collapse %@";
+"Expand %@" = "Expand %@";
 "Files to copy" = "Files to copy";
 "Clear selection" = "Clear selection";
 "Select all" = "Select all";

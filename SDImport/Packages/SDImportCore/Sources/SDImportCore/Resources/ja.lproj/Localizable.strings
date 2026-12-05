@@ -682,8 +682,11 @@
 
 /* File selection in Review Import */
 "All new files" = "すべての新規ファイル";
-"Choose dates" = "日付を選択";
 "Choose files" = "ファイルを選択";
+"Collapse All" = "すべて折りたたむ";
+"Expand All" = "すべて展開";
+"Collapse %@" = "%@を折りたたむ";
+"Expand %@" = "%@を展開";
 "Files to copy" = "コピーするファイル";
 "Clear selection" = "選択を解除";
 "Select all" = "すべて選択";

@@ -31,7 +31,7 @@ struct MountPromptView: View {
                 if group.isMultiVolume {
                     ForEach(group.volumes, id: \.mountPath) { volume in
                         Button {
-                            model.acceptMountedVolumePrompt(volume, from: prompt)
+                            model.scanMountedVolume(volume, from: prompt)
                         } label: {
                             HStack {
                                 volumeLabel(volume)
@@ -68,7 +68,7 @@ struct MountPromptView: View {
                         .accessibilityIdentifier("import.mount-prompt.both")
                     } else if !group.isMultiVolume {
                         Button(scanButtonTitle(firstVolume)) {
-                            model.acceptMountedVolumePrompt(firstVolume, from: prompt)
+                            model.scanMountedVolume(firstVolume, from: prompt)
                         }
                         .keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier("import.mount-prompt.allow")

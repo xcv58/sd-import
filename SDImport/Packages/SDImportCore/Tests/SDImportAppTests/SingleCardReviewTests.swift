@@ -8,6 +8,69 @@ import Testing
 
 @MainActor
 struct SingleCardReviewTests {
+    @Test("A manual scan offer expires on unmount even when a replacement has matching identifiers")
+    func manualMountOfferExpiresWhenVolumeUnmounts() throws {
+        func card() -> MountedVolume {
+            MountedVolume(
+                id: "/Volumes/Fixture Card", name: "Fixture Card",
+                mountURL: URL(fileURLWithPath: "/Volumes/Fixture Card"), volumeUUID: nil,
+                isRemovable: true, wholeDiskIdentifier: "disk5"
+            )
+        }
+        let original = card()
+        let replacement = card()
+        #expect(replacement.isSameMount(as: original))
+        #expect(!replacement.hasVerifiedMediaContinuity(with: original))
+        let fixture = try SingleCardReviewFixture(files: [])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.withManualMountOffer(for: original) { isStillOffered in
+            #expect(isStillOffered())
+            model.invalidateScansAtUnmount(URL(fileURLWithPath: "/Volumes/Other Card"))
+            #expect(isStillOffered())
+            model.invalidateScansAtUnmount(original.mountURL)
+            #expect(!isStillOffered())
+        }
+        var replacementOffered = false
+        model.withManualMountOffer(for: replacement) { replacementOffered = $0() }
+        #expect(replacementOffered)
+    }
+
+    @Test("Customize Dates follows file choices and restores a hidden folder label")
+    func dateEditorFollowsFileSelection() async throws {
+        let photoDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let videoDate = photoDate.addingTimeInterval(172_800)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("First.jpg", photoDate), ("Second.jpg", photoDate), ("Clip.mp4", videoDate)
+        ], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let first = try #require(model.previewRows.first { $0.filename == "First.jpg" })
+        let second = try #require(model.previewRows.first { $0.filename == "Second.jpg" })
+        let dateIndex = try #require(model.previewSessions.firstIndex { $0.date == first.date })
+        model.previewSessions[dateIndex].label = "Portraits"
+
+        model.changeImportFileSelection([first.id], change: .exclude)
+        #expect(model.previewSessions.first { $0.date == first.date }?.photoCount == 1)
+        #expect(model.previewTotals.copyFiles == 2)
+        model.changeImportFileSelection([second.id], change: .exclude)
+        #expect(!model.previewSessions.contains { $0.date == first.date })
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Clip.mp4"])
+        #expect(model.previewDestinations.allSatisfy { !$0.path.contains("Portraits") })
+        #expect(model.canCustomizeDates)
+        let remainingIndex = try #require(model.previewSessions.firstIndex { $0.date != first.date })
+        model.previewSessions[remainingIndex].label = "Clips"
+        #expect(model.previewRows.first { $0.filename == "Clip.mp4" }?.destinationPath?.contains("Clips") == true)
+
+        model.changeImportFileSelection([second.id], change: .include)
+        let restored = try #require(model.previewSessions.first { $0.date == first.date })
+        #expect(restored.label == "Portraits")
+        #expect(restored.photoCount == 1)
+        #expect(model.previewRows.first { $0.id == second.id }?.destinationPath?.contains("Portraits") == true)
+    }
+
     enum DuplicateRemoval: CaseIterable {
         case never, beforeCheckbox, afterCheckbox
     }
@@ -335,12 +398,14 @@ struct SingleCardReviewTests {
         let newRAW = try #require(model.previewRows.first { $0.filename == raw })
         try #require(knownJPEG.disposition == .known(.localLedger))
         try #require(newRAW.willCopy)
+        #expect(model.previewTotals.knownFiles == 1)
         model.changeImportFileSelection([newRAW.id], change: .exclude)
         #expect(model.previewTotals.copyFiles == 0)
         model.setReimportSelection([knownJPEG.id], requested: true)
         try await fixture.waitForWork()
 
         let jpegPlan = try #require(model.previewRows.first { $0.id == knownJPEG.id })
+        #expect(model.previewTotals.knownFiles == 0)
         #expect(jpegPlan.reimportRequested)
         #expect(model.previewRows.first { $0.id == newRAW.id }?.isExcludedByFileSelection == true)
         if priorCopyMissing {
@@ -379,6 +444,8 @@ struct SingleCardReviewTests {
 
         let newLens = try #require(model.previewRows.first { $0.filename == secondLens })
         try #require(newLens.willCopy)
+        #expect(model.previewTotals.copyFiles == 1)
+        #expect(model.previewTotals.knownFiles == 0)
         model.changeImportFileSelection([newLens.id], change: .exclude)
         #expect(model.previewTotals.copyFiles == 0)
         let knownLens = try #require(model.previewRows.first { $0.filename == firstLens })
@@ -399,6 +466,9 @@ struct SingleCardReviewTests {
         let expectedFiles: Set<String> = priorCopyMissing ? [firstLens, secondLens] : [secondLens]
         #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == expectedFiles)
         #expect(try Data(contentsOf: URL(fileURLWithPath: firstCopyPath)) == Data(firstLens.utf8))
+        try await fixture.scan()
+        #expect(model.previewTotals.skippedFiles == 1)
+        #expect(model.previewTotals.knownFiles == 1)
     }
 
     @Test("Date and file choices determine exactly which files are copied")

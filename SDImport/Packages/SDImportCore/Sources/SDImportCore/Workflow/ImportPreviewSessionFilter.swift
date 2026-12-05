@@ -115,7 +115,9 @@ public struct ImportPreviewSessionFilter: Sendable {
         organizationPreset: ImportOrganizationPreset,
         folderGrouping: ImportFolderGrouping
     ) -> Bool {
-        if folderGrouping == .oneShootFolder && (plan.isExcludedByFileSelection || plan.isDeferredByDestinationMatch) {
+        // Keep the date's own disabled options available for undo. Files left out in
+        // Choose Files or Choose Dates can be restored in those selection controls.
+        if plan.isExcludedByFileSelection || (folderGrouping == .oneShootFolder && plan.isDeferredByDestinationMatch) {
             return false
         }
         if plan.willCopy {

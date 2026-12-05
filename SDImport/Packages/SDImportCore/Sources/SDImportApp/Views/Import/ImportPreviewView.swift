@@ -145,7 +145,11 @@ struct ImportPreviewView: View {
             reviewSummary
 
             if let mediaContent = model.mediaContentProfile {
-                Label(mediaContentSummary(mediaContent), systemImage: "externaldrive.badge.checkmark")
+                Label {
+                    Text([L10n.tr("Scanned"), mediaContentSummary(mediaContent)].joined(separator: " · "))
+                } icon: {
+                    Image(systemName: "externaldrive.badge.checkmark")
+                }
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -214,24 +218,23 @@ struct ImportPreviewView: View {
     }
 
     private var reviewSummary: some View {
-        let summary = model.currentSummary
-        return ViewThatFits(in: .horizontal) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                summaryPills(summary: summary)
+                summaryPills
                 Spacer(minLength: 0)
             }
 
             VStack(alignment: .leading, spacing: 7) {
-                summaryPills(summary: summary)
+                summaryPills
             }
         }
     }
 
     @ViewBuilder
-    private func summaryPills(summary: ScanSummary?) -> some View {
+    private var summaryPills: some View {
         ImportPlanCopyPills(totals: model.previewTotals)
-        if let summary, summary.knownFiles > 0 {
-            InfoPill(title: L10n.tr("\(summary.knownFiles) known"), systemImage: "checkmark.seal")
+        if model.previewTotals.knownFiles > 0 {
+            InfoPill(title: L10n.tr("\(model.previewTotals.knownFiles) known"), systemImage: "checkmark.seal")
         }
         if model.previewAttentionCount > 0 {
             InfoPill(
