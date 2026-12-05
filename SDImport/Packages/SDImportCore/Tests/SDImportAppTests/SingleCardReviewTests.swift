@@ -7,6 +7,53 @@ import Testing
 
 @MainActor
 struct SingleCardReviewTests {
+    @Test("An unavailable separate destination blocks only the media it would receive",
+          arguments: [false, true])
+    func ignoresUnavailableDestinationAfterUncheckingItsFiles(excludesVideo: Bool) async throws {
+        let photo = "Photo.jpg"
+        let video = "Video.mp4"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [(photo, date), (video, date)], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        let manager = FileManager.default
+        let videos = fixture.destination.appendingPathComponent("Videos", isDirectory: true)
+        let photos = fixture.destination.appendingPathComponent("Photos", isDirectory: true)
+        for folder in [photos, videos] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let model = fixture.model
+        model.selectPhotosPath(photos.path)
+        model.selectVideosPath(videos.path)
+        try await fixture.scan()
+        model.useImportMediaSelection(.photosAndVideos)
+        model.useDestinationLayout(.separateMediaFolders)
+        try #require(model.canImportPlannedFiles)
+
+        let unusedRoot = excludesVideo ? videos : photos
+        let keptRoot = excludesVideo ? photos : videos
+        try manager.removeItem(at: unusedRoot)
+        try Data("Unavailable folder".utf8).write(to: unusedRoot)
+        model.validatePaths()
+        #expect(!model.canImportPlannedFiles)
+
+        let excluded = try #require(model.previewRows.first { $0.filename == (excludesVideo ? video : photo) })
+        let keptFilename = excludesVideo ? photo : video
+        model.changeImportFileSelection([excluded.id], change: .exclude)
+        #expect(model.importMediaSelection == .photosAndVideos)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [keptFilename])
+        #expect(model.canImportPlannedFiles)
+        #expect(model.importReadinessMessage == nil)
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        #expect(copied.map(\.filename) == [keptFilename])
+        let copiedPath = try #require(copied.first?.finalDestinationPath)
+        #expect(copiedPath.hasPrefix(keptRoot.path + "/"))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: copiedPath)) == Data(keptFilename.utf8))
+    }
+
     @Test("Single-card Footage Backup offers support files and copies them only after opt-in",
           arguments: [false, true])
     func optionalCameraSupportFiles(optIn: Bool) async throws {

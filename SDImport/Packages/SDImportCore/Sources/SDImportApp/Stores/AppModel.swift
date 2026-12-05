@@ -5742,22 +5742,32 @@ final class AppModel: ObservableObject {
         if isReviewingScanBothVolume, scanBothSession?.destinationRoot?.matches() != true {
             return false
         }
+        var destinationRows = previewRows.filter { $0.willCopy || $0.disposition == .alreadyExists }
         if useOriginalInsta360Folders, let recovery = insta360RescanRecovery {
-            let copyRows = previewRows.filter(\.willCopy)
-            let originalFolders = copyRows.compactMap { recovery.originalFolder(for: $0.sourcePath) }
+            let originalFolders = Set(destinationRows.compactMap { recovery.originalFolder(for: $0.sourcePath) })
             if AppDistribution.current == .macAppStore,
                originalFolders.contains(where: {
                    !hasActiveFolderAccess(covering: $0.path, additionalAccess: rescanContext?.access ?? [])
                }) {
                 return false
             }
-            if !copyRows.isEmpty, originalFolders.count == copyRows.count {
-                return true
-            }
+            destinationRows.removeAll { recovery.originalFolder(for: $0.sourcePath) != nil }
         }
+        guard !destinationRows.isEmpty else { return true }
+
+        let purposes: Set<BookmarkPurpose>
+        if organizationPreset == .classicDatedFolders {
+            purposes = Set(destinationRows.map { row in
+                row.mediaKind == .photo && row.visualGroupKind != .insta360Clip ? .photos : .videos
+            })
+        } else {
+            purposes = Set(requiredDestinationPurposes())
+        }
+
         let access = isReviewingScanBothVolume ? scanBothDestinationAccess : []
-        return requiredDestinationValidations().allSatisfy {
-            $0.isUsable && !destinationNeedsAccess($0, additionalAccess: access)
+        return purposes.allSatisfy { purpose in
+            let validation = purpose == .photos ? photosValidation : videosValidation
+            return validation.isUsable && !destinationNeedsAccess(validation, additionalAccess: access)
         }
     }
 
@@ -5776,12 +5786,6 @@ final class AppModel: ObservableObject {
             return [.photos]
         case .footageBackup:
             return [.videos]
-        }
-    }
-
-    private func requiredDestinationValidations() -> [PathValidationResult] {
-        requiredDestinationPurposes().map { purpose in
-            purpose == .photos ? photosValidation : videosValidation
         }
     }
 

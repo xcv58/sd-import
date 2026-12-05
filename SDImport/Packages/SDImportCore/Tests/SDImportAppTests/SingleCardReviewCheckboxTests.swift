@@ -8,6 +8,50 @@ import XCTest
 
 @MainActor
 final class SingleCardReviewCheckboxTests: XCTestCase {
+    func testImportButtonAndStatusAreSeparateAccessibilityElements() async throws {
+        let fixture = try SingleCardReviewFixture(files: [("Photo.jpg", Date(timeIntervalSince1970: 1_700_000_000))])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+
+        NSApplication.shared.finishLaunching()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1000),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "ImportReviewAccessibility-\(UUID().uuidString)"
+        window.contentView = NSHostingView(rootView: ImportPreviewView()
+            .environmentObject(fixture.model)
+            .environmentObject(fixture.purchaseManager)
+            .environment(\.accessibilityEnabled, true))
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        window.displayIfNeeded()
+
+        let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let review = try XCTUnwrap(waitForValue {
+            let windows = attribute(kAXWindowsAttribute, of: app) as? [AXUIElement] ?? []
+            return windows.first { attribute(kAXTitleAttribute, of: $0) as? String == window.title }
+        })
+        let button = try XCTUnwrap(waitForValue {
+            find(in: review) {
+                attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.copy"
+            }
+        })
+        XCTAssertEqual(attribute(kAXRoleAttribute, of: button) as? String, kAXButtonRole)
+        let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
+            .compactMap { attribute($0, of: button) as? String }
+        XCTAssertTrue(labels.contains(L10n.tr("Import 1 File")), "Import should have its own label: \(labels)")
+        let status = L10n.tr("Ready to import")
+        XCTAssertFalse(labels.contains { $0.contains(status) })
+        XCTAssertNotNil(find(in: review) { element in
+            [kAXDescriptionAttribute, kAXValueAttribute].contains {
+                (attribute($0, of: element) as? String)?.contains(status) == true
+            }
+        })
+        try press(in: review, identifier: "import.review.copy")
+        try await fixture.waitForWork()
+        XCTAssertEqual(fixture.model.currentImportReceipt?.result.importedFiles, 1)
+    }
+
     func testPressingUncheckedSupportFilesCheckboxAddsXMLToQueue() async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         let fixture = try SingleCardReviewFixture(files: [

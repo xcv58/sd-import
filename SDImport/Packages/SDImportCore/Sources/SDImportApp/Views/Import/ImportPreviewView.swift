@@ -700,6 +700,7 @@ private struct ImportReviewFooter: View {
         HStack(spacing: 10) {
             Image(systemName: statusSystemImage)
                 .foregroundStyle(statusColor)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(statusTitle)
@@ -708,6 +709,7 @@ private struct ImportReviewFooter: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            .accessibilityElement(children: .combine)
 
             Spacer(minLength: 12)
 
@@ -719,7 +721,6 @@ private struct ImportReviewFooter: View {
         .overlay(alignment: .top) {
             Divider()
         }
-        .accessibilityElement(children: .combine)
     }
 
     private var summary: String {
