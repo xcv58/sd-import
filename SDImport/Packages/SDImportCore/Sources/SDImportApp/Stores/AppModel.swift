@@ -446,6 +446,15 @@ struct ImportPreviewRow: Identifiable, Hashable {
         return "file:\(id)"
     }
 
+    var copySelectionGroupKey: String? {
+        guard let visualGroupID else { return nil }
+        switch visualGroupKind {
+        case .rawJPEG: return "rawJPEG:\(visualGroupID)"
+        case .insta360Clip: return copyUnitKey
+        default: return nil
+        }
+    }
+
     var canReimport: Bool {
         if case .known(let source) = disposition { return source != .destination }
         return false
@@ -2822,10 +2831,10 @@ final class AppModel: ObservableObject {
 
     private static func copySelectionIDs(_ requested: Set<Int64>, in rows: [ImportPreviewRow]) -> Set<Int64> {
         let selected = rows.filter { requested.contains($0.id) && $0.canChooseForCopy }
-        let recordings = Set(selected.compactMap { $0.visualGroupKind == .insta360Clip ? $0.visualGroupID : nil })
+        let groups = Set(selected.compactMap(\.copySelectionGroupKey))
         var ids = Set(selected.map(\.id))
-        for row in rows where row.visualGroupKind == .insta360Clip {
-            if let group = row.visualGroupID, recordings.contains(group) { ids.insert(row.id) }
+        for row in rows {
+            if let group = row.copySelectionGroupKey, groups.contains(group) { ids.insert(row.id) }
         }
         return ids
     }

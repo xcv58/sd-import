@@ -80,6 +80,27 @@ struct SingleCardReviewTests {
         }
     }
 
+    @Test("Selecting either member of a RAW and JPEG pair applies to both copies")
+    func copiesRawAndJPEGAsAPair() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [("Pair.jpg", date), ("Pair.dng", date)])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let jpeg = try #require(model.previewRows.first { $0.filename == "Pair.jpg" })
+        let raw = try #require(model.previewRows.first { $0.filename == "Pair.dng" })
+        model.changeImportFileSelection([raw.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.changeImportFileSelection([jpeg.id], change: .include)
+        #expect(model.previewTotals.copyFiles == 2)
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Pair.jpg", "Pair.dng"])
+    }
+
     @Test("Date and file choices determine exactly which files are copied")
     func copiesOnlyTheChosenFiles() async throws {
         let first = Date(timeIntervalSince1970: 1_700_000_000)

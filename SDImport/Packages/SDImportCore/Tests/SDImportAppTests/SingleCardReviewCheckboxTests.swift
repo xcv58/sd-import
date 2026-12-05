@@ -63,13 +63,16 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         let first = Date(timeIntervalSince1970: 1_700_000_000)
         let fixture = try SingleCardReviewFixture(files: [
             ("First.jpg", first), ("Second.jpg", first),
-            ("Other.jpg", first.addingTimeInterval(300_000))
+            ("Other.jpg", first.addingTimeInterval(300_000)),
+            ("Second.dng", first.addingTimeInterval(600_000))
         ])
         defer { fixture.cleanUp() }
         try await fixture.scan()
         let model = fixture.model
         let other = try XCTUnwrap(model.previewRows.first { $0.filename == "Other.jpg" })
         let second = try XCTUnwrap(model.previewRows.first { $0.filename == "Second.jpg" })
+        let raw = try XCTUnwrap(model.previewRows.first { $0.filename == "Second.dng" })
+        XCTAssertNotEqual(raw.date, second.date)
 
         let suite = "ImportCopySelectionTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -112,10 +115,35 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
 
         try press(in: review, label: L10n.tr("Choose dates"))
         try press(in: review, identifier: "import.review.choose-date.\(other.date)")
-        assertQueued(["First.jpg", "Second.jpg"])
+        assertQueued(["First.jpg", "Second.jpg", "Second.dng"])
+        XCTAssertNil(find(in: review) {
+            attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.choose-date.\(raw.date)"
+        }, "Choose dates must keep the pair on one date")
+        try press(in: review, identifier: "import.review.choose-date.\(second.date)")
+        assertQueued([])
+        try press(in: review, identifier: "import.review.choose-date.\(second.date)")
+        assertQueued(["First.jpg", "Second.jpg", "Second.dng"])
         try press(in: review, label: L10n.tr("Choose files"))
         let otherCheckbox = "import.review.choose-file.\(other.id)"
         assertSelectionValue(0, in: review, identifier: otherCheckbox)
+        if previewMode == "list" {
+            let group = try XCTUnwrap(waitForValue {
+                find(in: review) {
+                    attribute(kAXRoleAttribute, of: $0) as? String == kAXDisclosureTriangleRole
+                        && (attribute(kAXDescriptionAttribute, of: $0) as? String)?.contains("Second") == true
+                }
+            }, "The pair must be expandable in List")
+            XCTAssertEqual(AXUIElementPerformAction(group, kAXPressAction as CFString), .success)
+            XCTAssertNotNil(waitForValue {
+                find(in: review) {
+                    attribute(kAXRoleAttribute, of: $0) as? String == kAXButtonRole
+                        && (attribute(kAXDescriptionAttribute, of: $0) as? String)?.contains(raw.filename) == true
+                }
+            }, "The expanded RAW row must still be available for preview")
+        }
+        XCTAssertNil(find(in: review) {
+            attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.choose-file.\(raw.id)"
+        }, "The pair must have only one copy checkbox")
         try press(in: review, identifier: "import.review.choose-file.\(second.id)")
         assertQueued(["First.jpg"])
         assertSelectionValue(2, in: review, identifier: "import.review.choose-date.\(second.date)")
@@ -123,7 +151,7 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         assertQueued(["First.jpg", "Other.jpg"])
         assertSelectionValue(1, in: review, identifier: otherCheckbox)
         try press(in: review, label: L10n.tr("All new files"))
-        assertQueued(["First.jpg", "Second.jpg", "Other.jpg"])
+        assertQueued(["First.jpg", "Second.jpg", "Second.dng", "Other.jpg"])
         try press(in: review, label: L10n.tr("Choose dates"))
         assertQueued(["First.jpg", "Other.jpg"])
         assertSelectionValue(2, in: review, identifier: "import.review.choose-date.\(second.date)")

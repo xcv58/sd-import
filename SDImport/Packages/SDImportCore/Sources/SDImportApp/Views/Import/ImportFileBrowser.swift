@@ -213,7 +213,12 @@ struct ImportFileBrowser: View {
     }
 
     private func dateChoices(_ copySelection: CopySelection) -> some View {
-        let grouped = Dictionary(grouping: currentCopyChoice.rows, by: \.date)
+        let grouped = allItems.reduce(into: [String: [ImportPreviewRow]]()) { dates, item in
+            let pairDate = item.isPhotoPair ? item.primaryRow.date : nil
+            for row in item.rows where row.canChooseForCopy {
+                dates[pairDate ?? row.date, default: []].append(row)
+            }
+        }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Spacer()
@@ -392,21 +397,27 @@ struct ImportFileBrowser: View {
         if item.rows.count == 1 {
             previewListButton(row: item.primaryRow)
         } else {
-            DisclosureGroup {
-                ForEach(item.rows) { row in
-                    previewListButton(row: row)
-                        .padding(.leading, 8)
+            HStack(alignment: .top, spacing: 0) {
+                if isChoosingFiles, item.isPhotoPair {
+                    listCopyChoice(ImportCopyChoice(item.rows), title: item.title, id: item.primaryRow.id)
+                        .padding(.top, 4)
                 }
-            } label: {
-                ImportPreviewListGroupLabel(
-                    item: item,
-                    destinationText: destinationText(for: item.primaryRow)
-                )
-                .contextMenu {
-                    ReimportSelectionActions(rows: item.rows, setReimportSelection: reimportAction(item.primaryRow))
+                DisclosureGroup {
+                    ForEach(item.rows) { row in
+                        previewListButton(row: row, showsCopyChoice: !item.isPhotoPair)
+                            .padding(.leading, 8)
+                    }
+                } label: {
+                    ImportPreviewListGroupLabel(
+                        item: item,
+                        destinationText: destinationText(for: item.primaryRow)
+                    )
+                    .contextMenu {
+                        ReimportSelectionActions(rows: item.rows, setReimportSelection: reimportAction(item.primaryRow))
+                    }
                 }
+                .disclosureGroupStyle(FullWidthDisclosureGroupStyle())
             }
-            .disclosureGroupStyle(FullWidthDisclosureGroupStyle())
             .padding(.horizontal, 10)
             .padding(.vertical, 2)
         }
@@ -476,11 +487,10 @@ struct ImportFileBrowser: View {
                 .overlay(alignment: .topLeading) {
                     let choice = ImportCopyChoice(item.rows)
                     if isChoosingFiles, !choice.isEmpty {
-                        copyCheckbox(choice, title: L10n.tr("Copy \(item.title)"))
+                        fileCopyCheckbox(choice, title: item.title, id: item.primaryRow.id)
                             .padding(4)
                             .background(.regularMaterial, in: .rect(cornerRadius: 5))
                             .padding(5)
-                            .accessibilityIdentifier("import.review.choose-file.\(item.primaryRow.id)")
                     }
                 }
             }
@@ -564,22 +574,30 @@ struct ImportFileBrowser: View {
     }
 
     @ViewBuilder
-    private func previewListButton(row: ImportPreviewRow) -> some View {
-        if isChoosingFiles {
+    private func previewListButton(row: ImportPreviewRow, showsCopyChoice: Bool = true) -> some View {
+        if isChoosingFiles, showsCopyChoice {
             HStack(spacing: 0) {
-                let choice = ImportCopyChoice([row])
-                if choice.isEmpty {
-                    Color.clear.frame(width: 18, height: 1)
-                } else {
-                    copyCheckbox(choice, title: L10n.tr("Copy \(row.filename)"))
-                        .accessibilityIdentifier("import.review.choose-file.\(row.id)")
-                }
+                listCopyChoice(ImportCopyChoice([row]), title: row.filename, id: row.id)
                 listPreviewButton(row: row)
             }
             .padding(.leading, 10)
         } else {
             listPreviewButton(row: row)
         }
+    }
+
+    @ViewBuilder
+    private func listCopyChoice(_ choice: ImportCopyChoice, title: String, id: Int64) -> some View {
+        if choice.isEmpty {
+            Color.clear.frame(width: 18, height: 1)
+        } else {
+            fileCopyCheckbox(choice, title: title, id: id)
+        }
+    }
+
+    private func fileCopyCheckbox(_ choice: ImportCopyChoice, title: String, id: Int64) -> some View {
+        copyCheckbox(choice, title: L10n.tr("Copy \(title)"))
+            .accessibilityIdentifier("import.review.choose-file.\(id)")
     }
 
     private func listPreviewButton(row: ImportPreviewRow) -> some View {
@@ -859,8 +877,10 @@ private struct ImportPreviewVisualItem: Identifiable {
     let totalGroupCount: Int
     let sourceName: String?
 
+    var isPhotoPair: Bool { rows.first?.visualGroupKind == .rawJPEG }
+
     var primaryRow: ImportPreviewRow {
-        if rows.first?.visualGroupKind == .rawJPEG {
+        if isPhotoPair {
             return rows.first(where: { ["jpg", "jpeg"].contains(URL(fileURLWithPath: $0.filename).pathExtension.lowercased()) })
                 ?? rows[0]
         }
@@ -874,7 +894,7 @@ private struct ImportPreviewVisualItem: Identifiable {
     }
 
     var title: String {
-        if rows.first?.visualGroupKind == .rawJPEG {
+        if isPhotoPair {
             return URL(fileURLWithPath: primaryRow.filename).deletingPathExtension().lastPathComponent
         }
         return primaryRow.filename
