@@ -15,7 +15,7 @@ struct ScanBothReview {
             let recordings = Insta360ClipDetector().groups(files: files)
             let recordingPaths = Set(recordings.flatMap { $0.files.map(\.sourcePath) })
             let standalone = files.filter { !recordingPaths.contains($0.sourcePath) }
-            let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: standalone)
+            let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: files)
             photoCount = standalone.count {
                 $0.mediaKind == .photo && $0.decision != .unsupported && !videoPreviewJPEGPaths.contains($0.sourcePath)
             }
@@ -38,17 +38,17 @@ struct ScanBothReview {
             rows.contains { $0.disposition.attention == .blocking }
         }
 
-        func displayRows(isSkipped: Bool) -> [ImportPreviewRow] {
-            guard isSkipped else { return rows }
+        func displayRows(isSkipped: Bool, needsRescan: Bool) -> [ImportPreviewRow] {
+            guard isSkipped || needsRescan else { return rows }
             return rows.map { row in
-                guard row.willCopy || row.isUncheckedForCopy || row.isIncludedByFileSelection
+                guard needsRescan || row.willCopy || row.isUncheckedForCopy || row.isIncludedByFileSelection
                     || row.disposition.attention >= .attention else { return row }
                 return ImportPreviewRow(
                     id: row.id, filename: row.filename, date: row.date,
                     modificationDateString: row.modificationDateString, mediaKind: row.mediaKind,
-                    sourcePath: row.sourcePath, destinationPath: nil, disposition: .excluded,
+                    sourcePath: row.sourcePath, destinationPath: nil, disposition: needsRescan ? .notReady : .excluded,
                     visualGroupID: row.visualGroupID, visualGroupKind: row.visualGroupKind,
-                    willCopy: false, size: row.size, reimportRequested: false
+                    willCopy: false, size: row.size, reimportRequested: false, photoPairDate: row.photoPairDate
                 )
             }
         }
@@ -88,8 +88,10 @@ struct ScanBothReview {
         }
     }
 
-    func totals(in session: ScanBothSession) -> ImportPreviewTotals {
-        queuedEntries(in: session).compactMap { volumes[$0.id]?.totals }.reduce(.empty) { total, volume in
+    func totals(
+        in session: ScanBothSession, including includes: (ScanBothSession.Entry) -> Bool = { _ in true }
+    ) -> ImportPreviewTotals {
+        queuedEntries(in: session).filter(includes).compactMap { volumes[$0.id]?.totals }.reduce(.empty) { total, volume in
             ImportPreviewTotals(
                 copyFiles: total.copyFiles + volume.copyFiles,
                 skippedFiles: total.skippedFiles + volume.skippedFiles,

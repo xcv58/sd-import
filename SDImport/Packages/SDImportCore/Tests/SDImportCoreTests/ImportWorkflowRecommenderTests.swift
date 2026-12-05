@@ -94,6 +94,25 @@ struct ImportWorkflowRecommenderTests {
         #expect(profile.recommendedWorkflow == .footageBackup)
     }
 
+    @Test("counts an Insta360 thumbnail as support and retains unrelated JPEG photos", arguments: [false, true])
+    func classifiesInsta360Thumbnail(hasPhoto: Bool) {
+        let stem = "VID_20181001_210458_00_002"
+        var files = [
+            file(filename: "\(stem).insv", ext: ".insv", size: 400_000_000, mediaKind: .video),
+            file(filename: "\(stem).JPG", ext: ".jpg", size: 7_000, mediaKind: .photo)
+        ]
+        if hasPhoto {
+            files.append(file(filename: "Photo.JPG", ext: ".jpg", size: 7_000, mediaKind: .photo))
+        }
+
+        let profile = ImportWorkflowRecommender().recommend(files: files)
+
+        #expect(profile.videoCount == 1)
+        #expect(profile.sidecarCount == 1)
+        #expect(profile.photoCount == (hasPhoto ? 1 : 0))
+        #expect(profile.recommendedWorkflow == (hasPhoto ? .mixedShootSession : .footageBackup))
+    }
+
     @Test("counts an older dual-master Insta360 set as one video")
     func countsDualMasterInsta360RecordingOnce() {
         let profile = ImportWorkflowRecommender().recommend(

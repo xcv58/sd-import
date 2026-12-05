@@ -160,6 +160,20 @@ struct Insta360ClipDetectorTests {
         #expect(counts.portableKnownFiles == 1)
     }
 
+    @Test("Only verified destination matches are counted as already present")
+    func separatesPresentCopiesFromImportHistory() {
+        let files = [KnownFileSource.destination, .localLedger, .portableLedger].enumerated().map { index, source in
+            file(
+                Int64(index + 1), "Photo\(index).jpg", kind: .photo,
+                decision: .known, knownSource: source, copyStatus: .skipped
+            )
+        }
+        let skipped = ImportReceiptTotals(files: files).skippedBreakdown
+        #expect(skipped.alreadyPresent == 1)
+        #expect(skipped.alreadyImported == 2)
+        #expect(skipped.total == 3)
+    }
+
     @Test("orphan proxies remain unsupported in scan totals")
     func recordingAwareCountsOrphanProxy() {
         let proxy = file(1, "LRV_20181001_210458_11_007.lrv", kind: .unsupported)
@@ -201,6 +215,7 @@ struct Insta360ClipDetectorTests {
         kind: MediaKind,
         decision: FileDecision? = nil,
         knownSource: KnownFileSource? = nil,
+        copyStatus: CopyStatus = .pending,
         directory: String = "DCIM/Camera01"
     ) -> JobFileRecord {
         JobFileRecord(
@@ -219,7 +234,7 @@ struct Insta360ClipDetectorTests {
             knownSource: knownSource,
             destinationDirectory: nil,
             plannedDestinationPath: nil,
-            copyStatus: .pending
+            copyStatus: copyStatus
         )
     }
 }

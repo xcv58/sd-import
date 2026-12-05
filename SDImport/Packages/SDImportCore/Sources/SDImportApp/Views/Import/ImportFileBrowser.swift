@@ -14,6 +14,7 @@ struct ImportFileBrowser: View {
         let isEnabled: Bool
         let change: (Set<Int64>, ImportFileSelectionChange) -> Void
         let applyCustomSelection: (Bool) -> Void
+        var readOnlyFileIDs: Set<Int64> = []
     }
 
     struct Selection {
@@ -66,7 +67,9 @@ struct ImportFileBrowser: View {
     private var isChoosingFiles: Bool { copySelection != nil && copyMode == .files }
     private var isChoosingDates: Bool { copySelection != nil && copyMode == .dates }
 
-    private var currentCopyChoice: ImportCopyChoice { ImportCopyChoice(rows) }
+    private func copyChoice(for rows: [ImportPreviewRow]) -> ImportCopyChoice {
+        ImportCopyChoice(rows, excluding: copySelection?.readOnlyFileIDs ?? [])
+    }
 
     private var fileFilter: ImportPreviewFileFilter {
         selection.activeFilter(copyCount: copyCount)
@@ -77,7 +80,7 @@ struct ImportFileBrowser: View {
     }
 
     private var copyItemsByDate: [String: [ImportPreviewVisualItem]] {
-        Dictionary(grouping: copyItems, by: \.primaryRow.date)
+        Dictionary(grouping: copyItems, by: \.reviewDate)
     }
 
     private struct FilePage {
@@ -95,7 +98,7 @@ struct ImportFileBrowser: View {
         }
 
         var sectionsByDate: [String: [ImportPreviewVisualItem]] {
-            Dictionary(grouping: items, by: \.primaryRow.date)
+            Dictionary(grouping: items, by: \.reviewDate)
         }
     }
 
@@ -201,7 +204,7 @@ struct ImportFileBrowser: View {
     }
 
     private func setCopyMode(_ mode: ImportCopySelectionMode) {
-        guard mode != copyMode else { return }
+        guard copySelection?.isEnabled == true, mode != copyMode else { return }
         selection.page = 0
         selection.rowID = nil
         focusedFileID = nil
@@ -210,7 +213,7 @@ struct ImportFileBrowser: View {
     }
 
     private func bulkChoice(_ copySelection: CopySelection) -> some View {
-        let choice = currentCopyChoice
+        let choice = copyChoice(for: rows)
         return Button(choice.hasIncludedFiles ? L10n.tr("Clear selection") : L10n.tr("Select all")) {
             copySelection.change(choice.ids, choice.hasIncludedFiles ? .exclude : .include)
         }
@@ -220,20 +223,25 @@ struct ImportFileBrowser: View {
     }
 
     private func dateChoices(_ copySelection: CopySelection) -> some View {
-        let grouped = copyItemsByDate
+        let choices: [String: ImportCopyChoice] = copyItemsByDate.compactMapValues { items in
+            let choice = copyChoice(for: items.flatMap(\.rows))
+            return choice.isEmpty ? nil : choice
+        }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Spacer()
                 bulkChoice(copySelection)
             }
-            if grouped.isEmpty {
+            if choices.isEmpty {
                 Text(L10n.tr("No files are selected for copying"))
                     .foregroundStyle(.secondary)
             }
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(grouped.keys.sorted(by: >), id: \.self) { date in
-                    dateChoiceRow(date, choice: ImportCopyChoice(grouped[date, default: []].flatMap(\.rows)))
-                    Divider()
+                ForEach(choices.keys.sorted(by: >), id: \.self) { date in
+                    if let choice = choices[date] {
+                        dateChoiceRow(date, choice: choice)
+                        Divider()
+                    }
                 }
             }
         }
@@ -400,7 +408,7 @@ struct ImportFileBrowser: View {
         } else {
             HStack(alignment: .top, spacing: 0) {
                 if isChoosingFiles, item.usesGroupCopyCheckbox {
-                    listCopyChoice(ImportCopyChoice(item.rows), title: item.title, id: item.primaryRow.id)
+                    listCopyChoice(copyChoice(for: item.rows), title: item.title, id: item.primaryRow.id)
                         .padding(.top, 4)
                 }
                 DisclosureGroup {
@@ -424,9 +432,13 @@ struct ImportFileBrowser: View {
         }
     }
 
+    @ViewBuilder
     private func dateGroupHeader(_ date: String, items: [ImportPreviewVisualItem]) -> some View {
-        dateChoiceRow(date, choice: ImportCopyChoice(items.flatMap(\.rows)))
-            .background(.fill.tertiary)
+        let choice = copyChoice(for: items.flatMap(\.rows))
+        if !choice.isEmpty {
+            dateChoiceRow(date, choice: choice)
+                .background(.fill.tertiary)
+        }
     }
 
     private var fileListHeader: some View {
@@ -485,7 +497,7 @@ struct ImportFileBrowser: View {
                 }
                 .accessibilityIdentifier("import.review.grid-item.\(item.primaryRow.id)")
                 .overlay(alignment: .topLeading) {
-                    let choice = ImportCopyChoice(item.rows)
+                    let choice = copyChoice(for: item.rows)
                     if isChoosingFiles, !choice.isEmpty {
                         fileCopyCheckbox(choice, title: item.title, id: item.primaryRow.id)
                             .padding(4)
@@ -579,7 +591,7 @@ struct ImportFileBrowser: View {
     ) -> some View {
         if isChoosingFiles, showsCopyChoice {
             HStack(spacing: 0) {
-                listCopyChoice(ImportCopyChoice([row]), title: row.filename, id: row.id)
+                listCopyChoice(copyChoice(for: [row]), title: row.filename, id: row.id)
                 listPreviewButton(row: row, sidecarDescription: sidecarDescription)
             }
             .padding(.leading, 10)
@@ -891,6 +903,7 @@ private struct ImportPreviewVisualItem: Identifiable {
     let sourceName: String?
     let associatedVideoName: String?
     let primaryRow: ImportPreviewRow
+    var reviewDate: String { primaryRow.photoPairDate ?? primaryRow.date }
 
     init(
         id: String, rows: [ImportPreviewRow], totalGroupCount: Int, sourceName: String?,

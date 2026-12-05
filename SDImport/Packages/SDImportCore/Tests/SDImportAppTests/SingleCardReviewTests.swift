@@ -282,6 +282,35 @@ struct SingleCardReviewTests {
         #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Pair.jpg", rawName])
     }
 
+    @Test("Date customization keeps RAW and JPEG together when their recorded dates differ")
+    func dateCustomizationKeepsPhotoPairIntact() async throws {
+        let rawDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let jpegDate = rawDate.addingTimeInterval(86_400)
+        let fixture = try SingleCardReviewFixture(
+            files: [("Pair.dng", rawDate), ("Other.jpg", rawDate), ("Pair.jpg", jpegDate)], folderGrouping: .byDay
+        )
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let other = try #require(model.previewRows.first { $0.filename == "Other.jpg" })
+        let jpeg = try #require(model.previewRows.first { $0.filename == "Pair.jpg" })
+        try #require(other.date != jpeg.date)
+        let otherSession = try #require(model.previewSessions.firstIndex { $0.date == other.date })
+        model.previewSessions[otherSession].includePhotos = false
+        #expect(Set(model.previewRows.filter(\.willCopy).map(\.filename)) == ["Pair.dng", "Pair.jpg"])
+
+        model.changeImportFileSelection([jpeg.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.changeImportFileSelection([jpeg.id], change: .include)
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        #expect(Set(copied.map(\.filename)) == ["Pair.dng", "Pair.jpg"])
+        #expect(Set(copied.compactMap(\.destinationDirectory)).count == 1)
+    }
+
     @Test("Pair choices honor explicit JPEG re-import and preserve an existing destination copy", arguments: [false, true])
     func reimportsOnlyMissingMemberAfterClearingPair(priorCopyMissing: Bool) async throws {
         let jpeg = "Pair.jpg"

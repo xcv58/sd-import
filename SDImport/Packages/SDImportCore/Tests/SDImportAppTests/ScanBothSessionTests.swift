@@ -1207,24 +1207,30 @@ struct ScanBothSessionTests {
     }
 
     @Test("Scan Both rechecks copies on the earlier volume while the other volume imports",
-          arguments: [false, true])
-    func rechecksEarlierVolumeDuringSiblingCopy(earlierVolumeCopiesFiles: Bool) async throws {
+          arguments: [false, true], [false, true])
+    func rechecksEarlierVolumeDuringSiblingCopy(earlierVolumeCopiesFiles: Bool, siblingStops: Bool) async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         let manager = FileManager.default
-        let removal = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let removal = OSAllocatedUnfairLock(initialState: Optional<(existing: URL, conflict: URL?)>.none)
         try await withScannedInlinePlans(observeCopyProgress: { progress in
             guard progress.currentSourcePath?.hasSuffix("/Card.jpg") == true else { return }
             removal.withLock { path in
-                guard let existing = path else { return }
+                guard let change = path else { return }
                 path = nil
                 do {
-                    try FileManager.default.removeItem(at: existing)
+                    try FileManager.default.removeItem(at: change.existing)
+                    if let conflict = change.conflict {
+                        try Data("Unrelated file appeared during copying".utf8).write(to: conflict)
+                    }
                 } catch {
                     Issue.record("Could not remove the previously verified copy: \(error)")
                 }
             }
         }, populateSources: { internalFolder, cardFolder in
-            var files = [(internalFolder, "Match.jpg"), (cardFolder, "Card.jpg")]
+            var files = [
+                (internalFolder, "Match.jpg"), (internalFolder, "StillHere.jpg"),
+                (internalFolder, "LeaveOut.jpg"), (cardFolder, "Card.jpg")
+            ]
             if earlierVolumeCopiesFiles { files.append((internalFolder, "Internal.jpg")) }
             for (directory, filename) in files {
                 let url = directory.appendingPathComponent(filename)
@@ -1237,14 +1243,25 @@ struct ScanBothSessionTests {
             let internalPlan = try #require(model.scanBothSession?.sharedReview?.volumes[internalID])
             let match = try #require(internalPlan.rows.first { $0.filename == "Match.jpg" })
             let destination = URL(fileURLWithPath: try #require(match.destinationPath))
-            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try manager.copyItem(atPath: match.sourcePath, toPath: destination.path)
-            try manager.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+            let stillHere = try #require(internalPlan.rows.first { $0.filename == "StillHere.jpg" })
+            for row in [match, stillHere] {
+                let path = try #require(row.destinationPath)
+                let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                try manager.copyItem(atPath: row.sourcePath, toPath: path)
+                try manager.setAttributes([.modificationDate: date], ofItemAtPath: path)
+            }
             model.updateSharedScanBothReview(\.mediaSelection, to: .photosOnly)
+            let leaveOut = try #require(internalPlan.rows.first { $0.filename == "LeaveOut.jpg" })
+            model.changeImportFileSelection([leaveOut.id], change: .exclude)
             let reviewed = try #require(model.scanBothSession?.sharedReview?.volumes[internalID])
             try #require(reviewed.rows.first { $0.filename == "Match.jpg" }?.disposition == .alreadyExists)
             #expect(reviewed.totals.copyFiles == (earlierVolumeCopiesFiles ? 1 : 0))
-            removal.withLock { $0 = destination }
+            let cardID = session.entries[1].id
+            let cardPlan = try #require(model.scanBothSession?.sharedReview?.volumes[cardID])
+            let cardPath = try #require(cardPlan.rows.first?.destinationPath)
+            let conflict = siblingStops ? URL(fileURLWithPath: cardPath) : nil
+            removal.withLock { $0 = (destination, conflict) }
 
             model.startSharedScanBothImports()
             try await waitForImport(model)
@@ -1253,11 +1270,26 @@ struct ScanBothSessionTests {
             let batch = try #require(model.scanBothSession)
             let interrupted = batch.entries[0]
             #expect(interrupted.awaitsImport)
-            #expect(model.needsRescan(try #require(interrupted.jobID)))
+            let interruptedJobID = try #require(interrupted.jobID)
+            #expect(model.needsRescan(interruptedJobID))
             #expect(interrupted.copyInterruption == L10n.tr("The import plan changed. Review it before copying."))
-            #expect(interrupted.skippedBreakdown == nil)
+            #expect(interrupted.skippedBreakdown?.alreadyPresent == 1)
+            #expect(interrupted.skippedBreakdown?.leftOutBySelection == 1)
+            #expect(interrupted.skippedBreakdown?.total == 2)
             #expect(interrupted.result?.importedFiles == (earlierVolumeCopiesFiles ? 1 : nil))
-            #expect(batch.entries[1].result?.importedFiles == 1)
+            if earlierVolumeCopiesFiles {
+                let job = try #require(model.jobs.first { $0.id == interruptedJobID })
+                #expect(job.status == .importedWithErrors)
+                #expect(job.importedFiles == 1)
+                #expect(job.skippedFiles == 2)
+            }
+            if siblingStops {
+                #expect(batch.entries[1].result?.importedFiles != 1)
+                model.skipScanBothImport(cardID)
+                #expect(model.scanBothSession?.allowsEjection == false)
+            } else {
+                #expect(batch.entries[1].result?.importedFiles == 1)
+            }
             #expect(!batch.allowsEjection)
             #expect(model.importUIPhase == .review)
         }
@@ -1496,6 +1528,143 @@ struct ScanBothSessionTests {
             try await waitForImport(model)
             #expect(try Data(contentsOf: blocker) == Data(filename.utf8))
             #expect(model.scanBothSession?.entries[swapped ? 1 : 0].result?.importedFiles == 1)
+        }
+    }
+
+    @Test("A lost match on the pending card requires rescan and keeps the shared plan locked")
+    func locksAndRequiresRescanForPendingLostMatch() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let manager = FileManager.default
+        let removal = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        try await withScannedInlinePlans(observeCopyProgress: { progress in
+            guard progress.status == "completed" else { return }
+            removal.withLock { path in
+                guard let existing = path else { return }
+                path = nil
+                do {
+                    try FileManager.default.removeItem(at: existing)
+                } catch {
+                    Issue.record("Could not remove the pending card's verified copy: \(error)")
+                }
+            }
+        }, populateSources: { internalFolder, cardFolder in
+            for (directory, filename) in [
+                (internalFolder, "Internal.jpg"),
+                (cardFolder, "Match.jpg"), (cardFolder, "Card.jpg"), (cardFolder, "LeaveOut.jpg")
+            ] {
+                let file = directory.appendingPathComponent(filename)
+                try Data(filename.utf8).write(to: file)
+                try manager.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            }
+        }) { model, session, _ in
+            let cardID = session.entries[1].id
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosOnly)
+            let rows = try #require(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows)
+            let match = try #require(rows.first { $0.filename == "Match.jpg" })
+            let destination = URL(fileURLWithPath: try #require(match.destinationPath))
+            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.copyItem(atPath: match.sourcePath, toPath: destination.path)
+            try manager.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosOnly)
+            try #require(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first { $0.id == match.id }?.disposition == .alreadyExists)
+            let leaveOut = try #require(rows.first { $0.filename == "LeaveOut.jpg" })
+            model.changeImportFileSelection([leaveOut.id], change: .exclude)
+            try #require(model.canEditImportFileSelection)
+            removal.withLock { $0 = destination }
+
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            let stopped = try #require(model.scanBothSession)
+            let pendingJobID = try #require(stopped.entries[1].jobID)
+            #expect(stopped.entries[0].result?.importedFiles == 1)
+            #expect(stopped.entries[1].awaitsImport)
+            #expect(model.needsRescan(pendingJobID))
+            #expect(!model.canEditImportFileSelection)
+            model.applyCustomImportFileSelection(false)
+            #expect(model.hasCustomImportFileSelection)
+
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            #expect(model.scanBothSession?.entries[1].result == nil)
+            #expect(model.scanBothSession?.allowsEjection == false)
+        }
+    }
+
+    @Test("The Scan Both completion keeps skip reasons for a confirmed zero-copy volume")
+    func showsSkipReasonsForZeroCopyVolume() async throws {
+        try await withScannedInlinePlans { model, session, _ in
+            let internalID = session.entries[0].id
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            let internalFile = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
+            model.changeImportFileSelection([internalFile.id], change: .exclude)
+
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+
+            let completed = try #require(model.scanBothSession)
+            #expect(completed.entries[0].result == nil)
+            #expect(completed.entries[0].hasCopyReceipt)
+            #expect(completed.entries[0].skippedBreakdown?.leftOutBySelection == 1)
+            #expect(completed.entries[1].result?.importedFiles == 1)
+        }
+    }
+
+    @Test("A source waiting for rescan cannot contribute to shared copy choices")
+    func ignoresStaleRowsInSharedCopyChoices() async throws {
+        try await withScannedInlinePlans { model, session, _ in
+            let internalID = session.entries[0].id
+            let cardID = session.entries[1].id
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosAndVideos)
+            let stale = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
+            let healthy = try #require(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first)
+            try Data("Changed after scan".utf8).write(to: URL(fileURLWithPath: stale.sourcePath))
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+
+            let current = try #require(model.scanBothSession)
+            #expect(!model.canStartSharedScanBothImports)
+            #expect(!model.canReviewFiles(on: current.entries[0], in: current))
+            #expect(model.canReviewFiles(on: current.entries[1], in: current))
+            model.changeImportFileSelection([stale.id, healthy.id], change: .exclude)
+
+            let review = try #require(model.scanBothSession?.sharedReview)
+            let staleVolume = try #require(review.volumes[internalID])
+            let healthyVolume = try #require(review.volumes[cardID])
+            let staleRows = staleVolume.displayRows(isSkipped: false, needsRescan: true)
+            #expect(staleRows.first?.disposition == .notReady)
+            #expect(staleRows.first?.destinationPath == nil)
+            #expect(staleVolume.rows.first?.willCopy == true)
+            #expect(healthyVolume.rows.first?.isExcludedByFileSelection == true)
+            let choice = ImportCopyChoice(staleRows + healthyVolume.rows, excluding: [stale.id])
+            #expect(choice.ids == [healthy.id])
+            #expect(!choice.hasIncludedFiles)
+            model.changeImportFileSelection(choice.ids, change: .include)
+            #expect(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first?.willCopy == true)
+            #expect(!model.canStartSharedScanBothImports)
+        }
+    }
+
+    @Test("The shared support files count includes a JPEG beside an Insta360 master")
+    func countsSupportJPEGForRecordingInSharedReview() async throws {
+        let stem = "VID_20231114_221320_00_001"
+        let jpeg = stem + ".JPG"
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            for (folder, name) in [(internalFolder, stem + ".insv"), (internalFolder, jpeg), (cardFolder, "Card.mp4")] {
+                try Data(name.utf8).write(to: folder.appendingPathComponent(name))
+            }
+        }) { model, session, _ in
+            model.updateSharedScanBothReview(\.mediaSelection, to: .videosOnly)
+            let internalID = session.entries[0].id
+            let source = try #require(model.scanBothSession?.sharedReview?.sources[internalID])
+            #expect(source.videoCount == 1)
+            #expect(source.photoCount == 0)
+            #expect(source.supportFileCount == 1)
+            #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first { $0.filename == jpeg }?.willCopy == false)
+            model.updateSharedScanBothReview(\.includeSidecars, to: true)
+            let selected = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?
+                .rows.first { $0.filename == jpeg })
+            #expect(selected.disposition == .supportFile)
+            #expect(selected.willCopy)
         }
     }
 

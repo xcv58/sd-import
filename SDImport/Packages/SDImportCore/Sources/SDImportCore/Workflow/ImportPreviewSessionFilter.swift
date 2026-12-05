@@ -73,6 +73,7 @@ public struct ImportPreviewSessionFilter: Sendable {
             countsByDate[date, default: SessionCounts()].videoCount += 1
         }
 
+        let photoPairDates = PhotoPairDetector().reviewDates(files: files)
         for (file, plan) in zip(files, plans) {
             guard !groupedSourcePaths.contains(file.sourcePath) else {
                 continue
@@ -87,7 +88,7 @@ public struct ImportPreviewSessionFilter: Sendable {
                 continue
             }
 
-            let date = ImportPlanBuilder.sessionDate(for: file)
+            let date = photoPairDates[file.sourcePath] ?? ImportPlanBuilder.sessionDate(for: file)
             var counts = countsByDate[date, default: SessionCounts()]
             if videoPreviewJPEGPaths.contains(file.sourcePath) {
                 counts.unsupportedCount += 1

@@ -206,6 +206,7 @@ struct ImportSkippedFilesSummary: View {
             count(L10n.tr("Left out by selection"), breakdown.leftOutBySelection)
             count(L10n.tr("Outside the import plan"), breakdown.outsideImportPlan)
             count(L10n.tr("Already present"), breakdown.alreadyPresent)
+            count(L10n.tr("Already imported"), breakdown.alreadyImported)
             count(L10n.tr("Other skipped files"), breakdown.other)
         }
         .font(.callout)

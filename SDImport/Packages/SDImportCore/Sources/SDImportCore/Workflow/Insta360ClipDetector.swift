@@ -265,7 +265,11 @@ enum RecordingAwareScanSummary {
             }) {
                 result.skippedBreakdown.outsideImportPlan += 1
             } else if files.allSatisfy({ $0.decision == .known }) {
-                result.skippedBreakdown.alreadyPresent += 1
+                if files.allSatisfy({ $0.knownSource == .destination }) {
+                    result.skippedBreakdown.alreadyPresent += 1
+                } else {
+                    result.skippedBreakdown.alreadyImported += 1
+                }
             } else {
                 result.skippedBreakdown.other += 1
             }

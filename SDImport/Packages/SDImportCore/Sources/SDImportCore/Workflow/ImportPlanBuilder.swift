@@ -200,12 +200,14 @@ public struct ImportPlanBuilder: Sendable {
                 completedFolderBySourcePath[file.sourcePath] = completed
             }
         }
+        let photoPairDates = PhotoPairDetector().reviewDates(files: files)
         let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: files)
         var reservedDestinationPaths: Set<String> = []
         var plans = files.map {
             plan(
                 file: $0,
                 insta360RecordingMaster: recordingMasterBySourcePath[$0.sourcePath],
+                photoPairDate: photoPairDates[$0.sourcePath],
                 completedInsta360Folder: completedFolderBySourcePath[$0.sourcePath],
                 refreshedHistoryMatch: $0.id.flatMap { refreshedHistory[$0] },
                 excludedByFileSelection: $0.id.map(excludedIDs.contains) == true,
@@ -301,6 +303,7 @@ public struct ImportPlanBuilder: Sendable {
     private func plan(
         file: JobFileRecord,
         insta360RecordingMaster: JobFileRecord?,
+        photoPairDate: String? = nil,
         completedInsta360Folder: URL? = nil,
         refreshedHistoryMatch: ImportHistoryMatch? = nil,
         excludedByFileSelection: Bool,
@@ -328,7 +331,7 @@ public struct ImportPlanBuilder: Sendable {
         let isInsta360RecordingFile = insta360RecordingMaster != nil
         let isInsta360Proxy = isInsta360RecordingFile
             && file.ext.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "lrv"
-        let date = Self.sessionDate(for: insta360RecordingMaster ?? file)
+        let date = photoPairDate ?? Self.sessionDate(for: insta360RecordingMaster ?? file)
         let session = sessions.first { $0.date == date } ?? hiddenSessions[date]
         let label = folderLabel(for: session)
         let folderDate = folderDate(for: date)

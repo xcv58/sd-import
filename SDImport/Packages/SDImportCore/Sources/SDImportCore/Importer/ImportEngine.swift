@@ -120,10 +120,24 @@ public struct ImportEngine {
         shouldCancel: () -> Bool = { false }
     ) throws -> ImportResult {
         guard let result = try jobRepository.withImportLock(jobID: jobID, {
-            try importFilesWhileLocked(
-                jobID: jobID, requiresReviewedDestinations: requiresReviewedDestinations,
-                prepare: prepare, onProgress: onProgress, shouldCancel: shouldCancel
-            )
+            do {
+                return try importFilesWhileLocked(
+                    jobID: jobID, requiresReviewedDestinations: requiresReviewedDestinations,
+                    prepare: prepare, onProgress: onProgress, shouldCancel: shouldCancel
+                )
+            } catch {
+                let changedPaths = reviewedExistingCopies?.changedPaths
+                    ?? reviewedDestinations?.existingCopies.changedPaths ?? []
+                if !changedPaths.isEmpty, let job = try? jobRepository.fetchJob(id: jobID) {
+                    // Keep the original stop reason while withdrawing lost destination matches.
+                    try? jobRepository.refreshImportTotals(
+                        jobID: jobID, finalStatus: job.status, completedAt: job.completedAt,
+                        needsDestinationReview: true, invalidatingDestinationMatchesAt: changedPaths
+                    )
+                    try? reportWriter.rewriteReports(jobID: jobID, jobRepository: jobRepository)
+                }
+                throw error
+            }
         }) else {
             throw SDImportError.invalidArgument(L10n.tr("Finish the current scan or import first"))
         }
@@ -306,15 +320,13 @@ public struct ImportEngine {
         func stopForPlanChange(
             _ reason: SDImportError = .reviewedDestinationChanged, invalidatingMatchesAt paths: Set<String> = []
         ) throws -> Never {
-            if !paths.isEmpty {
-                try jobRepository.invalidateDestinationMatches(jobID: jobID, paths: paths)
-            }
             let processedAnyFiles = !completedStatusBySourcePath.isEmpty
             try jobRepository.refreshImportTotals(
                 jobID: jobID,
                 finalStatus: processedAnyFiles ? .importedWithErrors : job.status,
                 completedAt: processedAnyFiles ? Date() : job.completedAt,
-                needsDestinationReview: true
+                needsDestinationReview: true,
+                invalidatingDestinationMatchesAt: paths
             )
             if !paths.isEmpty {
                 try? reportWriter.rewriteReports(jobID: jobID, jobRepository: jobRepository)

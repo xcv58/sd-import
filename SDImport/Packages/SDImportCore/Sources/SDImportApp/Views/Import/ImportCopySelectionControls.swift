@@ -16,8 +16,8 @@ enum ImportCopySelectionMode: String, CaseIterable {
 struct ImportCopyChoice {
     let rows: [ImportPreviewRow]
 
-    init(_ rows: [ImportPreviewRow]) {
-        self.rows = rows.filter(\.canChooseForCopy)
+    init(_ rows: [ImportPreviewRow], excluding readOnlyFileIDs: Set<Int64> = []) {
+        self.rows = rows.filter { $0.canChooseForCopy && !readOnlyFileIDs.contains($0.id) }
     }
 
     var isEmpty: Bool { rows.isEmpty }
