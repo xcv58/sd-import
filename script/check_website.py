@@ -147,11 +147,13 @@ def check():
                 assert f'mac-app-store-{language}-20260912.svg' in n.attrs['src']
             if page == 'index':
                 video = next(n for n in nodes if n.tag == 'video')
-                media = next(n for n in video.children if n.tag == 'source')
-                assert (path.parent / media.attrs['src']).resolve() == (DOCS.parent / screencast['output']).resolve(), path
+                play_link = next(n for n in nodes if 'data-video-overlay' in n.attrs)
+                assert play_link.tag == 'a'
+                assert (path.parent / play_link.attrs['href']).resolve() == (DOCS.parent / screencast['output']).resolve(), path
+                assert video.attrs.get('preload') == 'none'
+                assert 'src' not in video.attrs and not any(n.tag == 'source' for n in video.children)
                 assert len([n for n in nodes if n.tag == 'a' and n.attrs.get('href') == APP_STORE]) == 4
-                assert next(n for n in nodes if n.tag == 'video').attrs.get('controls') is None
-                assert 'controls' in next(n for n in nodes if n.tag == 'video').attrs
+                assert 'controls' not in video.attrs
                 assert len([n for n in nodes if 'data-gallery-choice' in n.attrs]) == 7
             if language == 'en':
                 assert not re.search(r'coming to the app store|not available to download yet|upcoming app store', content, re.I)
