@@ -202,6 +202,22 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
             XCTAssertEqual(model.previewRows.filter(\.willCopy).map(\.id), [olderRow.id])
             try press(in: review, identifier: "import.review.date-disclosure.\(olderRow.date)")
             assertSelectionValue(1, in: review, identifier: "import.review.choose-file.\(olderRow.id)")
+
+            let olderTile = "import.review.grid-item.\(olderRow.id)"
+            let quickLook = "import.review.quick-look"
+            try press(in: review, identifier: olderTile)
+            XCTAssertNotNil(waitForValue { () -> Bool? in
+                guard let action = find(in: review, identifier: quickLook) else { return nil }
+                return attribute(kAXEnabledAttribute, of: action) as? Bool == true ? true : nil
+            })
+            try press(in: review, identifier: "import.review.date-disclosure.\(recentRow.date)")
+            XCTAssertNotNil(waitForValue { () -> Bool? in
+                guard find(in: review, identifier: olderTile) == nil,
+                      let action = find(in: review, identifier: quickLook),
+                      attribute(kAXEnabledAttribute, of: action) as? Bool == false else { return nil }
+                return true
+            })
+            XCTAssertEqual(model.previewRows.filter(\.willCopy).map(\.id), [olderRow.id])
         }
     }
 

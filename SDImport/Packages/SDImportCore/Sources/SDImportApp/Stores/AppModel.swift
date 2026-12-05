@@ -1061,6 +1061,7 @@ final class AppModel: ObservableObject {
     private var hiddenRecentPaths: Set<String> = []
     private var workflowProfileWasManuallyChosenForCurrentJob = false
     private var singleScanMount: (jobID: String, volume: MountedVolume)?
+    private var manualMountOffer: (id: UUID, path: String, unmounted: Bool)?
     @Published private var jobsRequiringRescan: Set<String> = []
     var isShowingScanBothResults: Bool {
         scanBothSession != nil && scanBothSession?.reviewingJobID == nil
@@ -1989,6 +1990,9 @@ final class AppModel: ObservableObject {
             || date.includeVideos != defaults.videos
             || date.includeSidecars != defaults.sidecars
             || previewRows.contains { row in
+                if row.isExcludedByFileSelection, (row.photoPairDate ?? row.date) != date.date {
+                    return true
+                }
                 guard row.date == date.date, case .filenameConflict = row.disposition else { return false }
                 return true
             }
@@ -2520,7 +2524,7 @@ final class AppModel: ObservableObject {
                 sourcePath: file.sourcePath,
                 destinationPath: plan.destinationPath,
                 disposition: plan.disposition,
-                visualGroupID: visualGroups[id]?.id,
+                visualGroupID: visualGroups[id].map { "\(file.jobID):\($0.id)" },
                 visualGroupKind: visualGroups[id]?.kind,
                 willCopy: plan.willCopy,
                 size: file.size,
@@ -2556,13 +2560,17 @@ final class AppModel: ObservableObject {
 
     private func buildPreviewTotals(rows: [ImportPreviewRow]) -> ImportPreviewTotals {
         let units = Dictionary(grouping: rows, by: \.copyUnitKey)
-        let copyFiles = units.values.count { $0.contains(where: \.willCopy) }
+        var copyFiles = 0
         var copyBytes: Int64 = 0
         var knownFiles = 0
-        for row in rows {
-            if row.willCopy {
-                copyBytes += row.size
-            } else if case .known = row.disposition {
+        for unit in units.values {
+            if unit.contains(where: \.willCopy) {
+                copyFiles += 1
+                copyBytes += unit.lazy.filter(\.willCopy).reduce(0) { $0 + $1.size }
+            } else if unit.allSatisfy({ row in
+                if case .known = row.disposition { return true }
+                return false
+            }) {
                 knownFiles += 1
             }
         }
@@ -3644,18 +3652,36 @@ final class AppModel: ObservableObject {
     }
 
     func scanMountedVolume(_ volume: MountedVolume, from prompt: MountedDevicePrompt? = nil) {
-        func isStillOffered() -> Bool {
-            guard let prompt else { return true }
-            guard let mountID = prompt.mountID(for: volume) else { return false }
-            return promptContains(volume, id: prompt.id, mountID: mountID)
+        guard let prompt else {
+            withManualMountOffer(for: volume) { isStillOffered in
+                scanMountedVolume(volume, isStillOffered: isStillOffered, dismissPrompt: { true })
+            }
+            return
         }
+        guard let mountID = prompt.mountID(for: volume) else { return }
+        scanMountedVolume(
+            volume,
+            isStillOffered: { promptContains(volume, id: prompt.id, mountID: mountID) },
+            dismissPrompt: { mountPrompts.dismiss(prompt.id) }
+        )
+    }
 
-        @discardableResult
-        func dismissPrompt() -> Bool {
-            guard let prompt else { return true }
-            return mountPrompts.dismiss(prompt.id)
+    func withManualMountOffer(for volume: MountedVolume, perform: (() -> Bool) -> Void) {
+        guard manualMountOffer == nil else { return }
+        let id = UUID()
+        manualMountOffer = (id, volume.mountPath, false)
+        defer { manualMountOffer = nil }
+        perform {
+            guard let offer = self.manualMountOffer else { return false }
+            return offer.id == id && !offer.unmounted
         }
+    }
 
+    private func scanMountedVolume(
+        _ volume: MountedVolume,
+        isStillOffered: () -> Bool,
+        dismissPrompt: () -> Bool
+    ) {
         guard isStillOffered() else { return }
         guard !isWorking, !isEjectingSource else {
             statusMessage = L10n.tr("Finish the current operation before scanning another card")
@@ -3666,10 +3692,13 @@ final class AppModel: ObservableObject {
             return
         }
         guard confirmLeavingScanBothResults(actionTitle: L10n.tr("Start New Scan")) else {
-            dismissPrompt()
+            _ = dismissPrompt()
             return
         }
-        guard isStillOffered() else { return }
+        guard isStillOffered() else {
+            statusMessage = L10n.tr("Card scan cancelled")
+            return
+        }
         guard let observedVolume = Self.currentPromptVolume(matching: volume) else {
             refreshAvailableSourceVolumes()
             statusMessage = L10n.tr("Card scan cancelled")
@@ -3695,7 +3724,7 @@ final class AppModel: ObservableObject {
                     return
                 }
                 guard let selectedURL = selection else {
-                    dismissPrompt()
+                    _ = dismissPrompt()
                     statusMessage = L10n.tr("Card scan cancelled")
                     return
                 }
@@ -3721,7 +3750,7 @@ final class AppModel: ObservableObject {
                     url: selectedURL,
                     persistBookmark: true
                 ) else {
-                    dismissPrompt()
+                    _ = dismissPrompt()
                     return
                 }
                 sourceURL = selectedURL
@@ -3731,7 +3760,7 @@ final class AppModel: ObservableObject {
         }
 
         guard let path = validatedSelectedSourcePath(sourceURL) else { return }
-        guard dismissPrompt() else { return }
+        guard isStillOffered(), dismissPrompt() else { return }
         retainPendingScanBothResults()
         selection = .import
         cardPath = path
@@ -6585,6 +6614,9 @@ final class AppModel: ObservableObject {
 
     func invalidateScansAtUnmount(_ url: URL) {
         let path = url.standardizedFileURL.path
+        if manualMountOffer?.path == path {
+            manualMountOffer?.unmounted = true
+        }
         if activeCopySources?.noteUnmount(at: path) == true {
             importAttempt?.requestCancellation()
             importTask?.cancel()

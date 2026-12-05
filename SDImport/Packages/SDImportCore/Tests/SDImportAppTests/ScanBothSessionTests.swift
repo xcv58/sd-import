@@ -1681,6 +1681,33 @@ struct ScanBothSessionTests {
         }
     }
 
+    @Test("Shared date counts keep matching Insta360 names on separate volumes distinct")
+    func countsIndependentInsta360RecordingsOnTheSameDate() async throws {
+        let internalName = "VID_20231114_221320_00_001.insv"
+        let cardName = "VID_20231114_221320_10_001.insv"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            for (folder, name) in [(internalFolder, internalName), (cardFolder, cardName)] {
+                let file = folder.appendingPathComponent(name)
+                try Data(name.utf8).write(to: file)
+                try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: file.path)
+            }
+        }) { model, session, _ in
+            let internalID = session.entries[0].id
+            let initial = try #require(model.scanBothSession?.sharedReview)
+            let internalRow = try #require(initial.volumes[internalID]?.rows.first)
+            model.changeImportFileSelection([internalRow.id], change: .exclude)
+
+            let review = try #require(model.scanBothSession?.sharedReview)
+            let rows = session.entries.flatMap { review.volumes[$0.id]?.rows ?? [] }
+            let choice = ImportCopyChoice(rows)
+            #expect(Set(rows.map(\.date)).count == 1)
+            #expect(choice.unitCount == 2)
+            #expect(choice.includedUnitCount == 1)
+            #expect(rows.filter(\.willCopy).map(\.filename) == [cardName])
+        }
+    }
+
     @Test("The shared support files count includes a JPEG beside an Insta360 master")
     func countsSupportJPEGForRecordingInSharedReview() async throws {
         let stem = "VID_20231114_221320_00_001"

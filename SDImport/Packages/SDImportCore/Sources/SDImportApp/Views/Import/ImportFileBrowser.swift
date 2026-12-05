@@ -168,17 +168,18 @@ struct ImportFileBrowser: View {
         .onChange(of: copyMode) { scrollToFiles() }
     }
 
-    private func filePageContent(dates: [String: [ImportPreviewVisualItem]]) -> some View {
-        let entries: [FilePage.Entry]
-        if isChoosingFiles {
-            entries = dates.keys.sorted(by: >).flatMap { date -> [FilePage.Entry] in
-                if selection.collapsedDates.contains(date) { return [.collapsedDate(date)] }
-                return dates[date, default: []].map(FilePage.Entry.file)
-            }
-        } else {
-            entries = sortedItems(visualItems().filter { $0.rows.contains(where: fileFilter.includes) })
-                .map(FilePage.Entry.file)
+    private func datePageEntries(_ dates: [String: [ImportPreviewVisualItem]]) -> [FilePage.Entry] {
+        dates.keys.sorted(by: >).flatMap { date -> [FilePage.Entry] in
+            if selection.collapsedDates.contains(date) { return [.collapsedDate(date)] }
+            return dates[date, default: []].map(FilePage.Entry.file)
         }
+    }
+
+    private func filePageContent(dates: [String: [ImportPreviewVisualItem]]) -> some View {
+        let entries = isChoosingFiles
+            ? datePageEntries(dates)
+            : sortedItems(visualItems().filter { $0.rows.contains(where: fileFilter.includes) })
+                .map(FilePage.Entry.file)
         let page = FilePage(entries: entries, requestedIndex: selection.page, pageSize: filePageSize)
         return VStack(alignment: .leading, spacing: 8) {
             Group {
@@ -437,7 +438,18 @@ struct ImportFileBrowser: View {
     }
 
     private func toggleDateDisclosure(_ date: String, dates: [String: [ImportPreviewVisualItem]], pageIndex: Int) {
-        if selection.collapsedDates.remove(date) != nil { return }
+        if selection.collapsedDates.remove(date) != nil {
+            // Use the visible page after filters have reduced the page count.
+            selection.page = pageIndex
+            if let selectedID = selection.rowID {
+                let page = FilePage(entries: datePageEntries(dates), requestedIndex: pageIndex, pageSize: filePageSize)
+                if !page.items.contains(where: { $0.rows.contains { $0.id == selectedID } }) {
+                    selection.rowID = nil
+                    focusedFileID = nil
+                }
+            }
+            return
+        }
         selection.collapsedDates.insert(date)
         let entriesBefore = dates.keys.sorted(by: >).prefix { $0 != date }.reduce(0) { count, earlier in
             count + (selection.collapsedDates.contains(earlier) ? 1 : dates[earlier, default: []].count)

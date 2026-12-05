@@ -6,6 +6,35 @@ import Testing
 @testable import SDImportApp
 
 @MainActor
+struct MountEventObserverTests {
+    @Test("A mounted camera volume is discoverable with automatic prompts off")
+    func discoversVolumesWithoutDeliveringAutomaticPrompts() {
+        let volumes = ["Internal", "SD Card"].map { name in
+            MountedVolume(
+                id: name, name: name,
+                mountURL: URL(fileURLWithPath: "/Volumes/\(name)"), volumeUUID: nil,
+                isRemovable: true, deviceGroupIdentifier: "camera-fixture"
+            )
+        }
+        var discovered: [MountedVolume] = []
+        let observer = MountEventObserver(
+            handler: { _ in
+                Issue.record("Discovery with prompts disabled must not deliver a prompt")
+                return .accepted
+            },
+            volumeMountedHandler: { discovered.append($0) },
+            unmountHandler: { _ in },
+            shouldHandleDirectMount: { false },
+            shouldHandleHandoff: { _ in false },
+            errorHandler: { message, _ in Issue.record("Unexpected handoff activity: \(message)") }
+        )
+        for volume in volumes { observer.handleMountedVolume(volume) }
+        #expect(Set(discovered) == Set(volumes))
+        #expect(MountedDeviceGrouper().groups(from: discovered).map(\.volumes.count) == [2])
+    }
+}
+
+@MainActor
 struct BackgroundPromptRepairTests {
     @Test("enabling card prompts shows startup until a fresh helper launch")
     func enableShowsStartupUntilFreshLaunch() async throws {

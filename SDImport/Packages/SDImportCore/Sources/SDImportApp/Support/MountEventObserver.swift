@@ -125,16 +125,17 @@ final class MountEventObserver {
     }
 
     private func handleMountURL(_ mountURL: URL) {
-        guard shouldHandleDirectMount() else {
-            return
-        }
         guard let volume = detector.currentMountedVolume(
             from: mountURL,
             includeCapacity: mountPrivacyPolicy.includesCapacityBeforeConsent
-        ), detector.isLikelyImportVolume(volume) else {
-            return
-        }
+        ) else { return }
+        handleMountedVolume(volume)
+    }
+
+    func handleMountedVolume(_ volume: MountedVolume) {
+        guard detector.isLikelyImportVolume(volume) else { return }
         volumeMountedHandler(volume)
+        guard shouldHandleDirectMount() else { return }
         guard let handoffStore else {
             errorHandler(L10n.tr("The background prompt mailbox is unavailable"), nil)
             return
