@@ -22,8 +22,8 @@ struct ImportCopyChoice {
 
     var isEmpty: Bool { rows.isEmpty }
     var ids: Set<Int64> { Set(rows.map(\.id)) }
-    var hasIncludedFiles: Bool { rows.contains { !$0.isExcludedByFileSelection } }
-    var hasExcludedFiles: Bool { rows.contains(where: \.isExcludedByFileSelection) }
+    var hasIncludedFiles: Bool { rows.contains { !$0.isUncheckedForCopy } }
+    var hasExcludedFiles: Bool { rows.contains(where: \.isUncheckedForCopy) }
     var unitCount: Int { Set(rows.map(\.copyUnitKey)).count }
     var byteCount: Int64 { rows.reduce(0) { $0 + $1.size } }
 }

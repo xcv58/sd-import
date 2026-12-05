@@ -7,6 +7,54 @@ import Testing
 
 @MainActor
 struct SingleCardReviewTests {
+    @Test("Editing an unrelated checkbox preserves destination matches and requires review if they disappear",
+          arguments: [false, true])
+    func preservesDestinationMatchAfterEditingAnotherFile(duplicateDisappears: Bool) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("Match.jpg", date), ("Keep.jpg", date), ("LeaveOut.jpg", date)
+        ], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let initial = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        let existingCopy = URL(fileURLWithPath: try #require(initial.destinationPath))
+        let manager = FileManager.default
+        try manager.createDirectory(at: existingCopy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.copyItem(at: URL(fileURLWithPath: initial.sourcePath), to: existingCopy)
+        try manager.setAttributes([.modificationDate: date], ofItemAtPath: existingCopy.path)
+        try await fixture.scan()
+        let duplicate = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        try #require(duplicate.disposition == .alreadyExists)
+
+        let unchecked = try #require(model.previewRows.first { $0.filename == "LeaveOut.jpg" })
+        model.changeImportFileSelection([unchecked.id], change: .exclude)
+        #expect(model.previewRows.first { $0.id == duplicate.id }?.disposition == .alreadyExists)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Keep.jpg"])
+
+        if duplicateDisappears { try manager.removeItem(at: existingCopy) }
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        if duplicateDisappears {
+            #expect(model.currentImportReceipt == nil)
+            #expect(model.folderAccessFeedback?.text == L10n.tr("The import plan changed. Review it before copying."))
+            let missing = try #require(model.previewRows.first { $0.id == duplicate.id })
+            #expect(missing.disposition == .excluded)
+            #expect(missing.canChooseForCopy)
+            model.changeImportFileSelection([duplicate.id], change: .include)
+            model.importCurrentJob()
+            try await fixture.waitForWork()
+            let receipt = try #require(model.currentImportReceipt)
+            #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Keep.jpg", "Match.jpg"])
+        } else {
+            let receipt = try #require(model.currentImportReceipt)
+            #expect(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename) == ["Keep.jpg"])
+            let skipped = ImportReceiptTotals(files: receipt.files).skippedBreakdown
+            #expect(skipped.alreadyPresent == 1)
+            #expect(skipped.leftOutBySelection == 1)
+        }
+    }
+
     @Test("An unavailable separate destination blocks only the media it would receive",
           arguments: [false, true])
     func ignoresUnavailableDestinationAfterUncheckingItsFiles(excludesVideo: Bool) async throws {
@@ -358,7 +406,10 @@ struct SingleCardReviewTests {
         model.changeImportFileSelection(choices, change: .exclude)
         #expect(model.previewTotals.copyFiles == 0)
         #expect(!model.canImportPlannedFiles)
-        #expect(model.previewRows.first { $0.id == existing.id }?.isExcludedByFileSelection == true)
+        let remembered = try #require(model.previewRows.first { $0.id == existing.id })
+        #expect(remembered.disposition == .alreadyExists)
+        #expect(remembered.isUncheckedForCopy)
+        #expect(model.previewSessions.isEmpty)
 
         model.applyCustomImportFileSelection(false)
         #expect(model.previewRows.contains { $0.filename == "Unwanted.jpg" && $0.willCopy })

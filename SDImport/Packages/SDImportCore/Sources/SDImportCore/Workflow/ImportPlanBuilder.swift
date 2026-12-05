@@ -104,6 +104,7 @@ public struct ImportFilePlan: Equatable, Sendable {
     public let destinationPath: String?
     public let isInsta360RescanMember: Bool
     public let isExcludedByFileSelection: Bool
+    public let isDeferredByDestinationMatch: Bool
 
     public var status: String { disposition.title }
 
@@ -113,7 +114,8 @@ public struct ImportFilePlan: Equatable, Sendable {
         disposition: ImportPlanDisposition,
         destinationPath: String?,
         isInsta360RescanMember: Bool = false,
-        isExcludedByFileSelection: Bool = false
+        isExcludedByFileSelection: Bool = false,
+        isDeferredByDestinationMatch: Bool = false
     ) {
         self.update = update
         self.willCopy = willCopy
@@ -121,6 +123,7 @@ public struct ImportFilePlan: Equatable, Sendable {
         self.destinationPath = destinationPath
         self.isInsta360RescanMember = isInsta360RescanMember
         self.isExcludedByFileSelection = isExcludedByFileSelection
+        self.isDeferredByDestinationMatch = isDeferredByDestinationMatch
     }
 }
 
@@ -141,6 +144,7 @@ public struct ImportPlanBuilder: Sendable {
     private let useOriginalInsta360Folders: Bool
     private let hiddenSessions: [String: ImportPlanSession]
     private let excludedFileIDs: Set<Int64>
+    private let rememberedDestinationMatches: [Int64: String]
 
     public init(
         sessions: [ImportPlanSession],
@@ -153,7 +157,8 @@ public struct ImportPlanBuilder: Sendable {
         insta360Recovery: Insta360RescanRecovery? = nil,
         useOriginalInsta360Folders: Bool = true,
         hiddenSessions: [String: ImportPlanSession] = [:],
-        excludedFileIDs: Set<Int64> = []
+        excludedFileIDs: Set<Int64> = [],
+        rememberedDestinationMatches: [Int64: String] = [:]
     ) {
         self.sessions = sessions
         self.mediaSelection = mediaSelection
@@ -166,6 +171,7 @@ public struct ImportPlanBuilder: Sendable {
         self.useOriginalInsta360Folders = useOriginalInsta360Folders
         self.hiddenSessions = hiddenSessions
         self.excludedFileIDs = excludedFileIDs
+        self.rememberedDestinationMatches = rememberedDestinationMatches
     }
 
     public func updates(files: [JobFileRecord]) -> [JobFilePlanUpdate] {
@@ -458,16 +464,26 @@ public struct ImportPlanBuilder: Sendable {
             )
         }
 
+        if let rememberedPath = rememberedDestinationMatches[id] {
+            let match = URL(fileURLWithPath: rememberedPath)
+            // A date edit can rename the planned folder. Recheck the remembered copy in the current destination root.
+            if let recovery {
+                if recoveredDestination?.path == match.path, recovery.hasVerifiedCopy(of: file, at: match) {
+                    return Self.destinationMatchPlan(id: id, at: match, isInsta360RescanMember: true,
+                                                     isDeferredByDestinationMatch: true)
+                }
+            } else if destinationRootContains(match, mediaKind: destinationMediaKind),
+                      case .skip(_, let reason) = ConflictResolver().resolveDestination(
+                          candidate: match, expectedFingerprint: Self.destinationFingerprint(for: file),
+                          allowsRename: false, rejectingMatchesAt: file.unverifiedDestinationPaths
+                      ) {
+                return Self.destinationMatchPlan(id: id, at: match, reason: reason, isDeferredByDestinationMatch: true)
+            }
+            return Self.excludedPlan(file: file, id: id, isDeferredByDestinationMatch: true)
+        }
+
         if recovery?.hasVerifiedCopy(of: file, at: destinationURL) == true {
-            return ImportFilePlan(
-                update: JobFilePlanUpdate(
-                    id: id, decision: .known, destinationDirectory: destinationURL.deletingLastPathComponent().path,
-                    plannedDestinationPath: destinationURL.path, copyStatus: .skipped,
-                    error: nil, knownSource: .destination
-                ),
-                willCopy: false, disposition: .alreadyExists, destinationPath: destinationURL.path,
-                isInsta360RescanMember: true
-            )
+            return Self.destinationMatchPlan(id: id, at: destinationURL, isInsta360RescanMember: true)
         }
 
         if knownFromImportHistory {
@@ -499,7 +515,7 @@ public struct ImportPlanBuilder: Sendable {
     }
 
     private static func excludedPlan(
-        file: JobFileRecord, id: Int64, byFileSelection: Bool = false
+        file: JobFileRecord, id: Int64, byFileSelection: Bool = false, isDeferredByDestinationMatch: Bool = false
     ) -> ImportFilePlan {
         let reason: ImportPlanExclusion = byFileSelection ? .fileSelection : .planOptions
         return ImportFilePlan(
@@ -508,7 +524,42 @@ public struct ImportPlanBuilder: Sendable {
                 copyStatus: .skipped, error: reason.rawValue
             ),
             willCopy: false, disposition: .excluded, destinationPath: nil,
-            isExcludedByFileSelection: byFileSelection
+            isExcludedByFileSelection: byFileSelection,
+            isDeferredByDestinationMatch: isDeferredByDestinationMatch
+        )
+    }
+
+    private func destinationRootContains(_ file: URL, mediaKind: MediaKind) -> Bool {
+        let root: URL
+        switch organizationPreset {
+        case .classicDatedFolders: root = mediaKind == .photo ? roots.photosURL : roots.videosURL
+        case .shootSessionsByDate: root = roots.photosURL
+        case .footageBackup: root = roots.videosURL
+        }
+        let directory = file.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        return directory.pathComponents.starts(with: root.resolvingSymlinksInPath().standardizedFileURL.pathComponents)
+    }
+
+    private static func destinationFingerprint(for file: JobFileRecord) -> FileFingerprint {
+        FileFingerprint.compute(
+            size: file.size,
+            modificationDateString: file.modificationDateString,
+            identityHint: file.relativePath ?? file.filename
+        )
+    }
+
+    private static func destinationMatchPlan(
+        id: Int64, at url: URL, reason: String? = nil, isInsta360RescanMember: Bool = false,
+        isDeferredByDestinationMatch: Bool = false
+    ) -> ImportFilePlan {
+        ImportFilePlan(
+            update: JobFilePlanUpdate(
+                id: id, decision: .known, destinationDirectory: url.deletingLastPathComponent().path,
+                plannedDestinationPath: url.path, copyStatus: .skipped, error: reason, knownSource: .destination
+            ),
+            willCopy: false, disposition: .alreadyExists, destinationPath: url.path,
+            isInsta360RescanMember: isInsta360RescanMember,
+            isDeferredByDestinationMatch: isDeferredByDestinationMatch
         )
     }
 
@@ -523,15 +574,10 @@ public struct ImportPlanBuilder: Sendable {
         suffixBase: URL? = nil,
         reservedDestinationPaths: inout Set<String>
     ) -> ImportFilePlan {
-        let fingerprint = FileFingerprint.compute(
-            size: file.size,
-            modificationDateString: file.modificationDateString,
-            identityHint: file.relativePath ?? file.filename
-        )
         let resolver = ConflictResolver()
         switch resolver.resolveDestination(
             candidate: destinationURL,
-            expectedFingerprint: fingerprint,
+            expectedFingerprint: destinationFingerprint(for: file),
             allowsRename: !preservesProprietaryFilename,
             rejectingMatchesAt: file.unverifiedDestinationPaths
         ) {
@@ -539,21 +585,7 @@ public struct ImportPlanBuilder: Sendable {
             if isInsta360RescanMember {
                 return filenameConflictPlan(file: file, destinationPath: matchedURL.path)
             }
-            return ImportFilePlan(
-                update: JobFilePlanUpdate(
-                    id: id,
-                    decision: .known,
-                    destinationDirectory: matchedURL.deletingLastPathComponent().path,
-                    plannedDestinationPath: matchedURL.path,
-                    copyStatus: .skipped,
-                    error: reason,
-                    knownSource: .destination
-                ),
-                willCopy: false,
-                disposition: .alreadyExists,
-                destinationPath: matchedURL.path,
-                isInsta360RescanMember: isInsta360RescanMember
-            )
+            return destinationMatchPlan(id: id, at: matchedURL, reason: reason)
         case .blocked:
             return filenameConflictPlan(file: file, destinationPath: destinationURL.path)
         case .copy(let resolvedURL):

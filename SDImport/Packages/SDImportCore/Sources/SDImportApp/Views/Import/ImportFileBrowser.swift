@@ -398,13 +398,13 @@ struct ImportFileBrowser: View {
             previewListButton(row: item.primaryRow)
         } else {
             HStack(alignment: .top, spacing: 0) {
-                if isChoosingFiles, item.isPhotoPair {
+                if isChoosingFiles, item.usesGroupCopyCheckbox {
                     listCopyChoice(ImportCopyChoice(item.rows), title: item.title, id: item.primaryRow.id)
                         .padding(.top, 4)
                 }
                 DisclosureGroup {
                     ForEach(item.rows) { row in
-                        previewListButton(row: row, showsCopyChoice: !item.isPhotoPair)
+                        previewListButton(row: row, showsCopyChoice: !item.usesGroupCopyCheckbox)
                             .padding(.leading, 8)
                     }
                 } label: {
@@ -878,6 +878,7 @@ private struct ImportPreviewVisualItem: Identifiable {
     let sourceName: String?
 
     var isPhotoPair: Bool { rows.first?.visualGroupKind == .rawJPEG }
+    var usesGroupCopyCheckbox: Bool { rows.first?.copySelectionGroupKey != nil }
 
     var primaryRow: ImportPreviewRow {
         if isPhotoPair {

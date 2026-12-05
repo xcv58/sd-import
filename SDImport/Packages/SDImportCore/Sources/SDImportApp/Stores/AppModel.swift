@@ -429,12 +429,15 @@ struct ImportPreviewRow: Identifiable, Hashable {
     let reimportRequested: Bool
     var isExcludedByFileSelection: Bool = false
     var isIncludedByFileSelection: Bool = false
+    var isDeferredByDestinationMatch: Bool = false
+
+    var isUncheckedForCopy: Bool { isExcludedByFileSelection || isDeferredByDestinationMatch }
 
     var canChooseForCopy: Bool {
         if willCopy { return true }
         switch disposition {
-        case .excluded: return isExcludedByFileSelection
-        case .alreadyExists: return isIncludedByFileSelection
+        case .excluded: return isUncheckedForCopy
+        case .alreadyExists: return isIncludedByFileSelection || isDeferredByDestinationMatch
         case .filenameConflict, .noDestination: return true
         case .notReady: return mediaKind != .unsupported || visualGroupKind == .insta360Clip
         default: return false
@@ -2401,7 +2404,8 @@ final class AppModel: ObservableObject {
             insta360Recovery: insta360RescanRecovery,
             useOriginalInsta360Folders: useOriginalInsta360Folders,
             hiddenSessions: hiddenSessions ?? hiddenPreviewSessions,
-            excludedFileIDs: importFileSelection.activeExcludedFileIDs
+            excludedFileIDs: importFileSelection.activeExcludedFileIDs,
+            rememberedDestinationMatches: importFileSelection.activeDestinationMatches
         )
         let plans = builder.plans(files: files, refreshedHistory: isReviewingScanBothVolume ? scanBothReviewHistory : [:])
         return (builder, plans)
@@ -2478,7 +2482,8 @@ final class AppModel: ObservableObject {
                 size: file.size,
                 reimportRequested: file.reimportRequested == true,
                 isExcludedByFileSelection: plan.isExcludedByFileSelection,
-                isIncludedByFileSelection: includedFileIDs.contains(id)
+                isIncludedByFileSelection: includedFileIDs.contains(id),
+                isDeferredByDestinationMatch: plan.isDeferredByDestinationMatch
             )
         }
     }
@@ -2797,7 +2802,7 @@ final class AppModel: ObservableObject {
     }
 
     var hasCustomImportFileSelection: Bool {
-        !currentFileSelection.activeExcludedFileIDs.isEmpty
+        !currentFileSelection.activeExcludedFileIDs.isEmpty || !currentFileSelection.activeDestinationMatches.isEmpty
     }
 
     var canEditImportFileSelection: Bool {
@@ -2822,7 +2827,10 @@ final class AppModel: ObservableObject {
         }
         guard !ids.isEmpty else { return }
         var selection = currentFileSelection
-        let hasUncheckedFiles = !selection.activeExcludedFileIDs.isDisjoint(with: fileIDs.intersection(ids))
+        let requestedIDs = fileIDs.intersection(ids)
+        let rememberedMatches = selection.activeDestinationMatches
+        let hasUncheckedFiles = !selection.activeExcludedFileIDs.isDisjoint(with: requestedIDs)
+            || requestedIDs.contains { rememberedMatches[$0] != nil }
         for rows in rowsBySource {
             Self.rememberCopySelectionDefaults(in: rows, selection: &selection)
         }
@@ -2834,19 +2842,19 @@ final class AppModel: ObservableObject {
     private static func rememberCopySelectionDefaults(
         in rows: [ImportPreviewRow], selection: inout ImportFileSelectionDraft
     ) {
-        let activeChoices = rows.filter { $0.canChooseForCopy && !$0.isExcludedByFileSelection }
+        let activeChoices = rows.filter { $0.canChooseForCopy && !$0.isUncheckedForCopy }
         let selectedGroups = Set(activeChoices.compactMap(\.copySelectionGroupKey))
         var included = Set(activeChoices.map(\.id))
-        var excluded: Set<Int64> = []
+        var destinationMatches: [Int64: String] = [:]
         // A destination match supplies the default only while the user has no stored choice.
-        for row in rows where row.disposition == .alreadyExists {
+        for row in rows where row.disposition == .alreadyExists && !row.isDeferredByDestinationMatch {
             if row.reimportRequested || row.copySelectionGroupKey.map(selectedGroups.contains) == true {
                 included.insert(row.id)
             } else {
-                excluded.insert(row.id)
+                destinationMatches[row.id] = row.destinationPath
             }
         }
-        selection.rememberDefaults(included: included, excluded: excluded)
+        selection.rememberDefaults(included: included, destinationMatches: destinationMatches)
     }
 
     func applyCustomImportFileSelection(_ applies: Bool) {
@@ -3817,7 +3825,8 @@ final class AppModel: ObservableObject {
             organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
             roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
             fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
-            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.fileSelection.activeExcludedFileIDs
+            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.fileSelection.activeExcludedFileIDs,
+            rememberedDestinationMatches: review.fileSelection.activeDestinationMatches
         )
     }
 

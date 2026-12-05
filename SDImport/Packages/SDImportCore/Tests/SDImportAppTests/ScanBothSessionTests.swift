@@ -1146,7 +1146,10 @@ struct ScanBothSessionTests {
             model.changeImportFileSelection([unwanted.id], change: .exclude)
             #expect(!model.canStartSharedScanBothImports)
             let after = try #require(model.scanBothSession?.sharedReview)
-            #expect(after.volumes[internalID]?.rows.first?.isExcludedByFileSelection == true)
+            let remembered = try #require(after.volumes[internalID]?.rows.first)
+            #expect(remembered.disposition == .alreadyExists)
+            #expect(remembered.isUncheckedForCopy)
+            #expect(after.sessions.isEmpty)
             #expect(after.volumes[cardID]?.rows.first?.isExcludedByFileSelection == true)
             model.changeImportFileSelection([planned.id], change: .toggle)
             #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first?.willCopy == true)
@@ -1156,6 +1159,50 @@ struct ScanBothSessionTests {
             #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first?.willCopy == true)
             #expect(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first?.isExcludedByFileSelection == true)
             #expect(FileManager.default.fileExists(atPath: originalDestination.path))
+        }
+    }
+
+    @Test("Scan Both rechecks an existing copy when a checkbox change narrows the One Shoot folder")
+    func rechecksRememberedDestinationMatchAcrossVolumes() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let later = first.addingTimeInterval(300_000)
+        let manager = FileManager.default
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            for (directory, name, date) in [
+                (internalFolder, "Existing.jpg", first),
+                (cardFolder, "Keep.jpg", later),
+                (cardFolder, "LeaveOut.jpg", later)
+            ] {
+                let file = directory.appendingPathComponent(name)
+                try Data(name.utf8).write(to: file)
+                try manager.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            }
+        }) { model, session, _ in
+            let internalID = session.entries[0].id
+            let cardID = session.entries[1].id
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let row = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
+            let match = URL(fileURLWithPath: try #require(row.destinationPath))
+            try manager.createDirectory(at: match.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.copyItem(at: URL(fileURLWithPath: row.sourcePath), to: match)
+            try manager.setAttributes([.modificationDate: first], ofItemAtPath: match.path)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let leaveOut = try #require(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first {
+                $0.filename == "LeaveOut.jpg"
+            })
+            model.changeImportFileSelection([leaveOut.id], change: .exclude)
+            let review = try #require(model.scanBothSession?.sharedReview)
+            let keep = try #require(review.volumes[cardID]?.rows.first { $0.filename == "Keep.jpg" })
+            #expect(review.sessions.map(\.date) == [keep.date])
+            #expect(review.volumes[internalID]?.rows.first?.disposition == .alreadyExists)
+            #expect(review.volumes[internalID]?.rows.first?.destinationPath == match.path)
+
+            try manager.removeItem(at: match)
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            #expect(model.folderAccessFeedback?.text == L10n.tr("The import plan changed. Review it before copying."))
+            let keepPath = try #require(keep.destinationPath)
+            #expect(!manager.fileExists(atPath: keepPath))
         }
     }
 

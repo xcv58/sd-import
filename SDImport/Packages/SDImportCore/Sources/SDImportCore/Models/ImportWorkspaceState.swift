@@ -169,6 +169,7 @@ public struct ImportDefaults: Equatable, Sendable {
 public struct ImportFileSelectionDraft: Equatable, Sendable {
     private var includedFileIDs: Set<Int64> = []
     private var excludedFileIDs: Set<Int64> = []
+    private var destinationMatches: [Int64: String] = [:]
     public var appliesCustomSelection = true
 
     public var activeExcludedFileIDs: Set<Int64> {
@@ -179,18 +180,25 @@ public struct ImportFileSelectionDraft: Equatable, Sendable {
         appliesCustomSelection ? includedFileIDs : []
     }
 
+    public var activeDestinationMatches: [Int64: String] {
+        appliesCustomSelection ? destinationMatches : [:]
+    }
+
     public var hasCustomChoices: Bool {
-        !excludedFileIDs.isEmpty || !includedFileIDs.isEmpty
+        !excludedFileIDs.isEmpty || !includedFileIDs.isEmpty || !destinationMatches.isEmpty
     }
 
     public init() {}
 
-    public mutating func rememberDefaults(included: Set<Int64>, excluded: Set<Int64>) {
-        includedFileIDs.formUnion(included.subtracting(excludedFileIDs))
-        excludedFileIDs.formUnion(excluded.subtracting(includedFileIDs))
+    public mutating func rememberDefaults(included: Set<Int64>, destinationMatches: [Int64: String]) {
+        includedFileIDs.formUnion(included.subtracting(excludedFileIDs).subtracting(self.destinationMatches.keys))
+        for (id, path) in destinationMatches where !includedFileIDs.contains(id) && !excludedFileIDs.contains(id) {
+            if self.destinationMatches[id] == nil { self.destinationMatches[id] = path }
+        }
     }
 
     public mutating func setIncluded(_ included: Bool, fileIDs: Set<Int64>) {
+        for id in fileIDs { destinationMatches.removeValue(forKey: id) }
         if included {
             includedFileIDs.formUnion(fileIDs)
             excludedFileIDs.subtract(fileIDs)

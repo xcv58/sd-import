@@ -8,6 +8,70 @@ import XCTest
 
 @MainActor
 final class SingleCardReviewCheckboxTests: XCTestCase {
+    func testCollapsedInsta360RecordingHasOneCopyCheckbox() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let firstLens = "VID_20231114_221320_00_001.insv"
+        let otherLens = "VID_20231114_221320_10_001.insv"
+        let fixture = try SingleCardReviewFixture(files: [(firstLens, date), (otherLens, date)])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let first = try XCTUnwrap(model.previewRows.first { $0.filename == firstLens })
+        let other = try XCTUnwrap(model.previewRows.first { $0.filename == otherLens })
+        XCTAssertEqual(model.previewTotals.copyFiles, 1)
+
+        let suite = "ImportRecordingCheckbox-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set("list", forKey: "SDImport.importPreviewMode")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        NSApplication.shared.finishLaunching()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1000),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = suite
+        window.contentView = NSHostingView(rootView: ImportPreviewView()
+            .defaultAppStorage(defaults)
+            .environmentObject(model)
+            .environmentObject(fixture.purchaseManager)
+            .environment(\.accessibilityEnabled, true))
+        window.alphaValue = 0
+        window.orderBack(nil)
+        window.makeKey()
+        defer { window.orderOut(nil) }
+        window.displayIfNeeded()
+
+        let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let review = try XCTUnwrap(waitForValue {
+            let windows = attribute(kAXWindowsAttribute, of: app) as? [AXUIElement] ?? []
+            return windows.first { window in
+                find(in: window) {
+                    attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.copy-scope"
+                } != nil
+            }
+        })
+        try press(in: review, label: L10n.tr("Choose files"))
+        let checkbox = "import.review.choose-file.\(first.id)"
+        try press(in: review, identifier: checkbox)
+        assertSelectionValue(0, in: review, identifier: checkbox)
+        XCTAssertEqual(model.previewRows.filter(\.willCopy).count, 0)
+        try press(in: review, identifier: checkbox)
+        assertSelectionValue(1, in: review, identifier: checkbox)
+        XCTAssertEqual(Set(model.previewRows.filter(\.willCopy).map(\.filename)), [firstLens, otherLens])
+
+        let disclosure = try XCTUnwrap(waitForValue {
+            find(in: review) { attribute(kAXRoleAttribute, of: $0) as? String == kAXDisclosureTriangleRole }
+        })
+        XCTAssertEqual(AXUIElementPerformAction(disclosure, kAXPressAction as CFString), .success)
+        XCTAssertNotNil(waitForValue {
+            find(in: review) {
+                attribute(kAXRoleAttribute, of: $0) as? String == kAXButtonRole
+                    && (attribute(kAXDescriptionAttribute, of: $0) as? String)?.contains(otherLens) == true
+            }
+        })
+        XCTAssertNil(find(in: review) {
+            attribute(kAXIdentifierAttribute, of: $0) as? String == "import.review.choose-file.\(other.id)"
+        })
+    }
+
     func testImportButtonAndStatusAreSeparateAccessibilityElements() async throws {
         let fixture = try SingleCardReviewFixture(files: [("Photo.jpg", Date(timeIntervalSince1970: 1_700_000_000))])
         defer { fixture.cleanUp() }
