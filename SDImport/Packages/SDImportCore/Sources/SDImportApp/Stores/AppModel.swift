@@ -2399,7 +2399,8 @@ final class AppModel: ObservableObject {
             insta360Recovery: insta360RescanRecovery,
             useOriginalInsta360Folders: useOriginalInsta360Folders,
             hiddenSessions: hiddenSessions ?? hiddenPreviewSessions,
-            excludedFileIDs: importFileSelection.activeExcludedFileIDs
+            excludedFileIDs: importFileSelection.activeExcludedFileIDs,
+            destinationMatchIDsRequiringSelection: importFileSelection.activeDestinationMatchIDsRequiringSelection
         )
         let plans = builder.plans(files: files, refreshedHistory: isReviewingScanBothVolume ? scanBothReviewHistory : [:])
         return (builder, plans)
@@ -2792,7 +2793,8 @@ final class AppModel: ObservableObject {
     }
 
     var hasCustomImportFileSelection: Bool {
-        !currentFileSelection.activeExcludedFileIDs.isEmpty
+        let selection = currentFileSelection
+        return selection.appliesCustomSelection && selection.hasCustomChoices
     }
 
     var canEditImportFileSelection: Bool {
@@ -2803,21 +2805,33 @@ final class AppModel: ObservableObject {
 
     func changeImportFileSelection(_ fileIDs: Set<Int64>, change: ImportFileSelectionChange) {
         guard canEditImportFileSelection else { return }
-        let ids: Set<Int64>
+        let rowsBySource: [[ImportPreviewRow]]
+        let grouping: ImportFolderGrouping
         if usesSharedFileSelection, let session = scanBothSession, let review = session.sharedReview {
-            ids = session.entries.filter {
+            rowsBySource = session.entries.filter {
                 $0.awaitsImport && !session.isDisconnected($0) && $0.jobID.map { !needsRescan($0) } == true
-            }.reduce(into: Set<Int64>()) { ids, entry in
-                guard let rows = review.volumes[entry.id]?.rows else { return }
-                ids.formUnion(Self.copySelectionIDs(fileIDs, in: rows))
-            }
+            }.compactMap { review.volumes[$0.id]?.rows }
+            grouping = review.folderGrouping
         } else {
-            ids = Self.copySelectionIDs(fileIDs, in: previewRows)
+            rowsBySource = [previewRows]
+            grouping = folderGrouping
         }
 
+        let ids = rowsBySource.reduce(into: Set<Int64>()) { ids, rows in
+            ids.formUnion(Self.copySelectionIDs(fileIDs, in: rows))
+        }
         guard !ids.isEmpty else { return }
         var selection = currentFileSelection
-        selection.excludedFileIDs = change.exclusions(selection.activeExcludedFileIDs, changing: ids)
+        let selectedDestinationMatches = selection.activeDestinationMatchIDsRequiringSelection.intersection(ids)
+        let excluded = selection.activeExcludedFileIDs.union(selectedDestinationMatches)
+        selection.excludedFileIDs = change.exclusions(excluded, changing: ids)
+        if grouping == .oneShootFolder {
+            for rows in rowsBySource {
+                let matches = rows.lazy.filter { $0.disposition == .alreadyExists && $0.visualGroupKind != .insta360Clip }
+                selection.destinationMatchIDsRequiringSelection.formUnion(matches.map(\.id))
+            }
+        }
+        selection.destinationMatchIDsRequiringSelection.subtract(ids)
         selection.appliesCustomSelection = true
         updateImportFileSelection(selection)
     }
@@ -2825,7 +2839,7 @@ final class AppModel: ObservableObject {
     func applyCustomImportFileSelection(_ applies: Bool) {
         guard canEditImportFileSelection else { return }
         var selection = currentFileSelection
-        selection.appliesCustomSelection = applies || selection.excludedFileIDs.isEmpty
+        selection.appliesCustomSelection = applies || !selection.hasCustomChoices
         updateImportFileSelection(selection)
     }
 
@@ -3778,7 +3792,8 @@ final class AppModel: ObservableObject {
             organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
             roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
             fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
-            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.fileSelection.activeExcludedFileIDs
+            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.fileSelection.activeExcludedFileIDs,
+            destinationMatchIDsRequiringSelection: review.fileSelection.activeDestinationMatchIDsRequiringSelection
         )
     }
 

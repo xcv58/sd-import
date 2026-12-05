@@ -141,6 +141,7 @@ public struct ImportPlanBuilder: Sendable {
     private let useOriginalInsta360Folders: Bool
     private let hiddenSessions: [String: ImportPlanSession]
     private let excludedFileIDs: Set<Int64>
+    private let destinationMatchIDsRequiringSelection: Set<Int64>
 
     public init(
         sessions: [ImportPlanSession],
@@ -153,7 +154,8 @@ public struct ImportPlanBuilder: Sendable {
         insta360Recovery: Insta360RescanRecovery? = nil,
         useOriginalInsta360Folders: Bool = true,
         hiddenSessions: [String: ImportPlanSession] = [:],
-        excludedFileIDs: Set<Int64> = []
+        excludedFileIDs: Set<Int64> = [],
+        destinationMatchIDsRequiringSelection: Set<Int64> = []
     ) {
         self.sessions = sessions
         self.mediaSelection = mediaSelection
@@ -166,6 +168,7 @@ public struct ImportPlanBuilder: Sendable {
         self.useOriginalInsta360Folders = useOriginalInsta360Folders
         self.hiddenSessions = hiddenSessions
         self.excludedFileIDs = excludedFileIDs
+        self.destinationMatchIDsRequiringSelection = destinationMatchIDsRequiringSelection
     }
 
     public func updates(files: [JobFileRecord]) -> [JobFilePlanUpdate] {
@@ -488,6 +491,7 @@ public struct ImportPlanBuilder: Sendable {
             preservesProprietaryFilename: isInsta360RecordingFile || Insta360ClipDetector.isProprietaryRecordingFile(file),
             isSupportFile: isFootageSupportFile || isInsta360Proxy,
             isInsta360RescanMember: recovery != nil,
+            requiresSelectionForCopy: destinationMatchIDsRequiringSelection.contains(id),
             reservedDestinationPaths: &reservedDestinationPaths
         )
     }
@@ -513,6 +517,7 @@ public struct ImportPlanBuilder: Sendable {
         preservesProprietaryFilename: Bool,
         isSupportFile: Bool,
         isInsta360RescanMember: Bool = false,
+        requiresSelectionForCopy: Bool = false,
         candidateAlreadyReserved: Bool = false,
         suffixBase: URL? = nil,
         reservedDestinationPaths: inout Set<String>
@@ -548,6 +553,9 @@ public struct ImportPlanBuilder: Sendable {
                 destinationPath: matchedURL.path,
                 isInsta360RescanMember: isInsta360RescanMember
             )
+        case _ where requiresSelectionForCopy:
+            // Keep a former destination match out of the queue when the shoot folder changes.
+            return excludedPlan(file: file, id: id, byFileSelection: true)
         case .blocked:
             return filenameConflictPlan(file: file, destinationPath: destinationURL.path)
         case .copy(let resolvedURL):

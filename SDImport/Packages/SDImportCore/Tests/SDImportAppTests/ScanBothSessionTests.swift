@@ -1117,6 +1117,41 @@ struct ScanBothSessionTests {
         }
     }
 
+    @Test("Scan Both keeps the shared One Shoot queue empty after clearing the last selected file")
+    func clearingSharedOneShootDoesNotQueueDestinationMatch() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            for (folder, name, date) in [
+                (internalFolder, "Existing.jpg", first),
+                (cardFolder, "Unwanted.jpg", first.addingTimeInterval(300_000))
+            ] {
+                let url = folder.appendingPathComponent(name)
+                try Data(name.utf8).write(to: url)
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+            }
+        }) { model, session, _ in
+            let internalID = session.entries[0].id
+            let cardID = session.entries[1].id
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let planned = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
+            let originalDestination = URL(fileURLWithPath: try #require(planned.destinationPath))
+            try FileManager.default.createDirectory(at: originalDestination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: planned.sourcePath), to: originalDestination)
+            try FileManager.default.setAttributes([.modificationDate: first], ofItemAtPath: originalDestination.path)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+
+            let before = try #require(model.scanBothSession?.sharedReview)
+            try #require(before.volumes[internalID]?.rows.first?.disposition == .alreadyExists)
+            let unwanted = try #require(before.volumes[cardID]?.rows.first)
+            model.changeImportFileSelection([unwanted.id], change: .exclude)
+            #expect(!model.canStartSharedScanBothImports)
+            let after = try #require(model.scanBothSession?.sharedReview)
+            #expect(after.volumes[internalID]?.rows.first?.isExcludedByFileSelection == true)
+            #expect(after.volumes[cardID]?.rows.first?.isExcludedByFileSelection == true)
+            #expect(FileManager.default.fileExists(atPath: originalDestination.path))
+        }
+    }
+
     @Test("Scan Both Videos uses footage folders and copies optional camera support files only after opt-in")
     func sharedVideoSupportFiles() async throws {
         try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in

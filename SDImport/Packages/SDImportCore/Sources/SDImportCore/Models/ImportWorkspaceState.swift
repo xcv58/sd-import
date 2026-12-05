@@ -168,10 +168,19 @@ public struct ImportDefaults: Equatable, Sendable {
 
 public struct ImportFileSelectionDraft: Equatable, Sendable {
     public var excludedFileIDs: Set<Int64> = []
+    public var destinationMatchIDsRequiringSelection: Set<Int64> = []
     public var appliesCustomSelection = true
 
     public var activeExcludedFileIDs: Set<Int64> {
         appliesCustomSelection ? excludedFileIDs : []
+    }
+
+    public var activeDestinationMatchIDsRequiringSelection: Set<Int64> {
+        appliesCustomSelection ? destinationMatchIDsRequiringSelection : []
+    }
+
+    public var hasCustomChoices: Bool {
+        !excludedFileIDs.isEmpty || !destinationMatchIDsRequiringSelection.isEmpty
     }
 
     public init() {}

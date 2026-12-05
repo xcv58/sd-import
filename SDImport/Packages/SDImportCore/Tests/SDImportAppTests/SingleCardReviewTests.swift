@@ -80,8 +80,9 @@ struct SingleCardReviewTests {
         }
     }
 
-    @Test("Sony thumbnails copy only when camera support files are included", arguments: [false, true])
-    func sonyThumbnailSupportFiles(optIn: Bool) async throws {
+    @Test("Sony thumbnails copy only when camera support files are included",
+          arguments: [false, true], [false, true])
+    func sonyThumbnailSupportFiles(optIn: Bool, selectsM4ROOT: Bool) async throws {
         let video = "C0001.MP4"
         let thumbnail = "C0001T01.JPG"
         let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -90,8 +91,12 @@ struct SingleCardReviewTests {
             ("PRIVATE/M4ROOT/THMBNL/\(thumbnail)", date)
         ])
         defer { fixture.cleanUp() }
-        try await fixture.scan()
         let model = fixture.model
+        if selectsM4ROOT {
+            let root = URL(fileURLWithPath: model.cardPath).appendingPathComponent("PRIVATE/M4ROOT")
+            model.selectSourcePath(root.path)
+        }
+        try await fixture.scan()
         #expect(model.importMediaSelection == .videosOnly)
         #expect(model.previewSupportFileCount == 1)
         #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [video])
@@ -110,15 +115,16 @@ struct SingleCardReviewTests {
         #expect(receipt.result.failedFiles == 0)
     }
 
-    @Test("Selecting either member of a RAW and JPEG pair applies to both copies")
-    func copiesRawAndJPEGAsAPair() async throws {
+    @Test("Selecting either member of a RAW and JPEG pair applies to both copies", arguments: ["dng", "CR3"])
+    func copiesRawAndJPEGAsAPair(rawExtension: String) async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
-        let fixture = try SingleCardReviewFixture(files: [("Pair.jpg", date), ("Pair.dng", date)])
+        let rawName = "Pair.\(rawExtension)"
+        let fixture = try SingleCardReviewFixture(files: [("Pair.jpg", date), (rawName, date)])
         defer { fixture.cleanUp() }
         try await fixture.scan()
         let model = fixture.model
         let jpeg = try #require(model.previewRows.first { $0.filename == "Pair.jpg" })
-        let raw = try #require(model.previewRows.first { $0.filename == "Pair.dng" })
+        let raw = try #require(model.previewRows.first { $0.filename == rawName })
         model.changeImportFileSelection([raw.id], change: .exclude)
         #expect(model.previewTotals.copyFiles == 0)
         model.changeImportFileSelection([jpeg.id], change: .include)
@@ -128,7 +134,7 @@ struct SingleCardReviewTests {
         try await fixture.waitForWork()
 
         let receipt = try #require(model.currentImportReceipt)
-        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Pair.jpg", "Pair.dng"])
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Pair.jpg", rawName])
     }
 
     @Test("Pair choices honor explicit JPEG re-import and preserve an existing destination copy", arguments: [false, true])
@@ -235,6 +241,40 @@ struct SingleCardReviewTests {
         let diskFiles = FileManager.default.enumerator(atPath: fixture.destination.path)?
             .compactMap { $0 as? String }.filter { $0.hasSuffix(".jpg") } ?? []
         #expect(Set(diskFiles.map { URL(fileURLWithPath: $0).lastPathComponent }) == ["KeepFirst.jpg", "KeepLast.jpg"])
+    }
+
+    @Test("Clearing One Shoot choices leaves a destination match unchecked when the folder changes")
+    func clearingOneShootDoesNotQueueDestinationMatch() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("Existing.jpg", first), ("Unwanted.jpg", first.addingTimeInterval(300_000))
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let planned = try #require(model.previewRows.first { $0.filename == "Existing.jpg" })
+        let originalDestination = URL(fileURLWithPath: try #require(planned.destinationPath))
+        try FileManager.default.createDirectory(at: originalDestination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: planned.sourcePath), to: originalDestination)
+        try FileManager.default.setAttributes([.modificationDate: first], ofItemAtPath: originalDestination.path)
+        try await fixture.scan()
+
+        let existing = try #require(model.previewRows.first { $0.filename == "Existing.jpg" })
+        try #require(existing.disposition == .alreadyExists)
+        let choices = Set(model.previewRows.filter(\.canChooseForCopy).map(\.id))
+        try #require(choices.count == 1)
+        model.changeImportFileSelection(choices, change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        #expect(!model.canImportPlannedFiles)
+        #expect(model.previewRows.first { $0.id == existing.id }?.isExcludedByFileSelection == true)
+
+        model.applyCustomImportFileSelection(false)
+        #expect(model.previewRows.contains { $0.filename == "Unwanted.jpg" && $0.willCopy })
+        model.applyCustomImportFileSelection(true)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.changeImportFileSelection([existing.id], change: .toggle)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Existing.jpg"])
+        #expect(FileManager.default.fileExists(atPath: originalDestination.path))
     }
 
     @Test("Switching media types uses the selected files' dates for the One Shoot folder",

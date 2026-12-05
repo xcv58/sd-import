@@ -29,14 +29,7 @@ public struct PhotoPairGroup: Identifiable, Equatable, Sendable {
 }
 
 public struct PhotoPairDetector: Sendable {
-    private let rawExtensions: Set<String> = [
-        ".arw",
-        ".cr2",
-        ".dng",
-        ".nef",
-        ".raf",
-        ".raw"
-    ]
+    private let rawExtensions = MediaClassifier.rawPhotoExtensions
     private let jpegExtensions: Set<String> = [
         ".jpg",
         ".jpeg"

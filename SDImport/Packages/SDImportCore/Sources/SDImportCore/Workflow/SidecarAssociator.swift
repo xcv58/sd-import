@@ -98,17 +98,20 @@ public struct SidecarAssociator: Sendable {
                 matches[jpeg.sourcePath] = sameDirectory[0]
             } else if sameDirectory.isEmpty {
                 // Sony writes THMBNL/C0001T01.JPG for CLIP/C0001.MP4 under M4ROOT.
-                let previewFolder = URL(fileURLWithPath: directory)
+                let previewFolder = URL(fileURLWithPath: jpeg.sourcePath).deletingLastPathComponent().standardizedFileURL
                 let cameraFolder = previewFolder.deletingLastPathComponent()
-                guard previewFolder.lastPathComponent == "thmbnl", cameraFolder.lastPathComponent == "m4root" else {
+                guard previewFolder.lastPathComponent.lowercased() == "thmbnl",
+                      cameraFolder.lastPathComponent.lowercased() == "m4root" else {
                     continue
                 }
-                let clipFolder = cameraFolder.appendingPathComponent("clip").path
                 let thumbnailSuffix = "t01"
                 let clipStems = stem.hasSuffix(thumbnailSuffix)
                     ? [stem, String(stem.dropLast(thumbnailSuffix.count))] : [stem]
-                let siblingClips = clipStems.flatMap { videosByStem[$0, default: []] }
-                    .filter { normalizedDirectory($0) == clipFolder }
+                let siblingClips = clipStems.flatMap { videosByStem[$0, default: []] }.filter { clip in
+                    let clipFolder = URL(fileURLWithPath: clip.sourcePath).deletingLastPathComponent().standardizedFileURL
+                    return clipFolder.lastPathComponent.lowercased() == "clip"
+                        && clipFolder.deletingLastPathComponent().path == cameraFolder.path
+                }
                 if siblingClips.count == 1 { matches[jpeg.sourcePath] = siblingClips[0] }
             }
         }
