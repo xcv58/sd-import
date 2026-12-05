@@ -1,11 +1,7 @@
 import Foundation
 
 public struct MediaClassifier: Sendable {
-    public static let photoExtensions: Set<String> = [
-        ".jpg",
-        ".jpeg",
-        ".heif",
-        ".heic",
+    static let rawPhotoExtensions: Set<String> = [
         ".dng",
         ".raw",
         ".cr2",
@@ -14,6 +10,8 @@ public struct MediaClassifier: Sendable {
         ".arw",
         ".raf"
     ]
+
+    public static let photoExtensions = rawPhotoExtensions.union([".jpg", ".jpeg", ".heif", ".heic"])
 
     public static let videoExtensions: Set<String> = [
         ".mp4",

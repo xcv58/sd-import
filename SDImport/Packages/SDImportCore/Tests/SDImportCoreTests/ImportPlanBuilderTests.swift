@@ -326,6 +326,11 @@ struct ImportPlanBuilderTests {
             captureDate: "2026-05-06"
         )
 
+        let video = jobFile(
+            id: 2, filename: "C0001.MP4", relativePath: "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+            mediaKind: .video, captureDate: "2026-05-06"
+        )
+
         let defaultBuilder = ImportPlanBuilder(
             sessions: [
                 session(
@@ -366,8 +371,8 @@ struct ImportPlanBuilderTests {
             volumeName: "CARD"
         )
 
-        let defaultPlan = defaultBuilder.plan(file: file)
-        let optInPlan = optInBuilder.plan(file: file)
+        let defaultPlan = try #require(defaultBuilder.plans(files: [file, video]).first)
+        let optInPlan = try #require(optInBuilder.plans(files: [file, video]).first)
 
         #expect(defaultPlan.willCopy == false)
         #expect(defaultPlan.status == "Unsupported")
@@ -631,6 +636,13 @@ struct ImportPlanBuilderTests {
         ).plans(files: [master00, master10, proxy11])
 
         #expect(excludedPlans.map(\.disposition) == [.excluded, .excluded, .excluded])
+
+        let handpickedPlans = ImportPlanBuilder(
+            sessions: [], organizationPreset: .classicDatedFolders, roots: roots,
+            fallbackLocation: "Singapore Trip", volumeName: "CARD", excludedFileIDs: [2]
+        ).plans(files: [master00, master10, proxy11])
+        #expect(handpickedPlans.allSatisfy { $0.isExcludedByFileSelection })
+        #expect(handpickedPlans.allSatisfy { !$0.willCopy && $0.update?.copyStatus == .skipped })
 
         let includedPlans = ImportPlanBuilder(
             sessions: [

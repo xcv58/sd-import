@@ -679,3 +679,20 @@
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS refuse toujours l’accès à %@. Modifiez les autorisations du dossier et réessayez.";
 "The import reports could not be updated. %@ SD Import will retry on the next launch." = "Les rapports d’importation n’ont pas pu être mis à jour. %@ SD Import réessaiera au prochain lancement.";
 "Import History could not be updated. %@" = "L’historique des importations n’a pas pu être mis à jour. %@";
+
+/* File selection in Review Import */
+"All new files" = "Tous les nouveaux fichiers";
+"Choose dates" = "Choisir les dates";
+"Choose files" = "Choisir les fichiers";
+"Files to copy" = "Fichiers à copier";
+"Clear selection" = "Effacer la sélection";
+"Select all" = "Tout sélectionner";
+"Copy %@" = "Copier %@";
+"Space" = "Espace";
+
+/* File inspector and copy receipt */
+"Select a file to see its details" = "Sélectionnez un fichier pour afficher ses détails";
+"Left out by selection" = "Écartés lors de la sélection";
+"Outside the import plan" = "Hors du plan d’importation";
+"Already present" = "Déjà présents";
+"Other skipped files" = "Autres fichiers ignorés";

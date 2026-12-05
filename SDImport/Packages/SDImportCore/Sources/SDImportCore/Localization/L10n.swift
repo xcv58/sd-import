@@ -310,7 +310,7 @@ public enum L10n {
         case "destination file name repeats in this import": tr("Destination file name repeats in this import")
         case "interrupted import": tr("Interrupted import")
         case "unsupported": tr("Unsupported")
-        case "excluded_by_import_selection": tr("Excluded")
+        case ImportPlanExclusion.planOptions.rawValue, ImportPlanExclusion.fileSelection.rawValue: tr("Excluded")
         case "no_destination": tr("No destination")
         case "already_exists_same_fingerprint": tr("Already exists")
         case "already_imported_fingerprint", "Already imported": tr("Already imported")

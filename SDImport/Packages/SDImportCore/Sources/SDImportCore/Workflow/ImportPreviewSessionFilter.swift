@@ -45,6 +45,8 @@ public struct ImportPreviewSessionFilter: Sendable {
         folderGrouping: ImportFolderGrouping
     ) -> [String: SessionCounts] {
         var countsByDate: [String: SessionCounts] = [:]
+        let videoPreviewJPEGPaths = organizationPreset == .footageBackup
+            ? SidecarAssociator().videoPreviewJPEGPaths(in: files) : []
         let plansBySourcePath = Dictionary(
             uniqueKeysWithValues: zip(files, plans).map { ($0.sourcePath, $1) }
         )
@@ -71,6 +73,7 @@ public struct ImportPreviewSessionFilter: Sendable {
             countsByDate[date, default: SessionCounts()].videoCount += 1
         }
 
+        let photoPairDates = PhotoPairDetector().reviewDates(files: files)
         for (file, plan) in zip(files, plans) {
             guard !groupedSourcePaths.contains(file.sourcePath) else {
                 continue
@@ -85,9 +88,9 @@ public struct ImportPreviewSessionFilter: Sendable {
                 continue
             }
 
-            let date = ImportPlanBuilder.sessionDate(for: file)
+            let date = photoPairDates[file.sourcePath] ?? ImportPlanBuilder.sessionDate(for: file)
             var counts = countsByDate[date, default: SessionCounts()]
-            if organizationPreset == .footageBackup && MediaFileHeuristics.isLikelyVideoPreviewJPEG(file) {
+            if videoPreviewJPEGPaths.contains(file.sourcePath) {
                 counts.unsupportedCount += 1
             } else {
                 switch file.mediaKind {
@@ -112,6 +115,9 @@ public struct ImportPreviewSessionFilter: Sendable {
         organizationPreset: ImportOrganizationPreset,
         folderGrouping: ImportFolderGrouping
     ) -> Bool {
+        if folderGrouping == .oneShootFolder && (plan.isExcludedByFileSelection || plan.isDeferredByDestinationMatch) {
+            return false
+        }
         if plan.willCopy {
             return true
         }

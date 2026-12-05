@@ -125,6 +125,33 @@ final class OpenImportDestination {
 /// Keeps the approved path and the identity of its deepest existing directory.
 /// New subfolders may appear under that directory without changing the approval.
 public struct ReviewedImportDestinations: Sendable {
+    public struct ExistingCopies: Sendable {
+        private let files: [String: ReviewedFileIdentity]
+
+        public init?(plans: [ImportFilePlan]) {
+            var files: [String: ReviewedFileIdentity] = [:]
+            for plan in plans where plan.disposition == .alreadyExists {
+                guard let path = plan.destinationPath, let identity = ReviewedFileIdentity(path: path) else {
+                    return nil
+                }
+                files[path] = identity
+            }
+            self.files = files
+        }
+
+        public var changedPaths: Set<String> {
+            Set(files.compactMap { path, identity in identity.matches(path: path) ? nil : path })
+        }
+
+        fileprivate func matches() -> Bool {
+            files.allSatisfy { $0.value.matches(path: $0.key) }
+        }
+
+        func matches(at path: String) -> Bool {
+            files[path]?.matches(path: path) == true
+        }
+    }
+
     public enum Collision: Sendable {
         case filename(String)
         case fileAtFolderPath(String)
@@ -185,26 +212,25 @@ public struct ReviewedImportDestinations: Sendable {
 
     private let root: Root?
     private let directories: [String: Directory]
-    private let skippedFiles: [String: ReviewedFileIdentity]
+    public let existingCopies: ExistingCopies
     private typealias MaterializedDirectories = OSAllocatedUnfairLock<[String: ImportCopyDirectoryIdentity]>
     private let materialized: MaterializedDirectories
     private let otherApprovals: [MaterializedDirectories]
 
     private init(
-        root: Root?, directories: [String: Directory], skippedFiles: [String: ReviewedFileIdentity],
+        root: Root?, directories: [String: Directory], existingCopies: ExistingCopies,
         materialized: MaterializedDirectories, otherApprovals: [MaterializedDirectories]
     ) {
         self.root = root
         self.directories = directories
-        self.skippedFiles = skippedFiles
+        self.existingCopies = existingCopies
         self.materialized = materialized
         self.otherApprovals = otherApprovals
     }
 
     public init?(plans: [ImportFilePlan], root: Root? = nil) {
-        guard root?.matches() != false else { return nil }
+        guard root?.matches() != false, let existingCopies = ExistingCopies(plans: plans) else { return nil }
         var directories: [String: Directory] = [:]
-        var skippedFiles: [String: ReviewedFileIdentity] = [:]
         for plan in plans where plan.willCopy {
             guard let path = plan.destinationPath else { return nil }
             let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
@@ -213,12 +239,8 @@ public struct ReviewedImportDestinations: Sendable {
                 directories[directory.path] = approved
             }
         }
-        for plan in plans where plan.disposition == .alreadyExists {
-            guard let path = plan.destinationPath, let identity = ReviewedFileIdentity(path: path) else { return nil }
-            skippedFiles[path] = identity
-        }
         self.init(
-            root: root, directories: directories, skippedFiles: skippedFiles,
+            root: root, directories: directories, existingCopies: existingCopies,
             materialized: MaterializedDirectories(initialState: [:]), otherApprovals: []
         )
     }
@@ -226,7 +248,7 @@ public struct ReviewedImportDestinations: Sendable {
     /// Record newly created folders in the other confirmed plans, even if copying stops before they run.
     public func sharingMaterializedDirectories(with approvals: [Self]) -> Self {
         Self(
-            root: root, directories: directories, skippedFiles: skippedFiles,
+            root: root, directories: directories, existingCopies: existingCopies,
             materialized: materialized, otherApprovals: approvals.map(\.materialized)
         )
     }
@@ -234,7 +256,7 @@ public struct ReviewedImportDestinations: Sendable {
     public func matches() -> Bool {
         root?.matches() != false
             && directories.values.allSatisfy { matchesApprovedDirectory($0.path) }
-            && skippedFiles.allSatisfy { $0.value.matches(path: $0.key) }
+            && existingCopies.matches()
     }
 
     public func firstRecordingFilenameCollision(
@@ -336,7 +358,7 @@ public struct ReviewedImportDestinations: Sendable {
     }
 
     func matchesSkippedFile(at path: String) -> Bool {
-        root?.matches() != false && skippedFiles[path]?.matches(path: path) == true
+        root?.matches() != false && existingCopies.matches(at: path)
     }
 
     func remember(_ identity: ImportCopyDirectoryIdentity, at directory: URL) -> Bool {

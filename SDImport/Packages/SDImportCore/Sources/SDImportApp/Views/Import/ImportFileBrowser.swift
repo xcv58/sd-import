@@ -9,6 +9,14 @@ struct ImportFileBrowser: View {
         let title: (UUID?) -> String
     }
 
+    struct CopySelection {
+        let hasExclusions: Bool
+        let isEnabled: Bool
+        let change: (Set<Int64>, ImportFileSelectionChange) -> Void
+        let applyCustomSelection: (Bool) -> Void
+        var readOnlyFileIDs: Set<Int64> = []
+    }
+
     struct Selection {
         var filter: ImportPreviewFileFilter?
         var pinnedFilter: ImportPreviewFileFilter?
@@ -34,11 +42,14 @@ struct ImportFileBrowser: View {
 
     enum ScrollTarget {
         case files
+        case plan
     }
 
     @Environment(\.locale) private var locale
     @AppStorage("SDImport.importPreviewMode") private var previewMode = ImportPreviewMode.grid
     @StateObject private var thumbnailProvider = ImportThumbnailProvider()
+    @FocusState private var focusedFileID: Int64?
+    @State private var copyMode: ImportCopySelectionMode = .allNew
 
     @Binding var selection: Selection
     let rows: [ImportPreviewRow]
@@ -47,42 +58,48 @@ struct ImportFileBrowser: View {
     let showQuickLook: (ImportPreviewRow) -> Void
     var sourceNames: [Int64: String] = [:]
     var sourceFilter: SourceFilter?
+    var copySelection: CopySelection?
+    var showsFileDetails: Binding<Bool>?
+    var scrollToFiles: () -> Void = {}
 
     private let filePageSize = 100
+
+    private var isChoosingFiles: Bool { copySelection != nil && copyMode == .files }
+    private var isChoosingDates: Bool { copySelection != nil && copyMode == .dates }
+
+    private func copyChoice(for rows: [ImportPreviewRow]) -> ImportCopyChoice {
+        ImportCopyChoice(rows, excluding: copySelection?.readOnlyFileIDs ?? [])
+    }
 
     private var fileFilter: ImportPreviewFileFilter {
         selection.activeFilter(copyCount: copyCount)
     }
 
-    private var allItems: [ImportPreviewVisualItem] {
-        visualItems()
+    private var copyItems: [ImportPreviewVisualItem] {
+        visualItems(splitSidecars: true).filter { $0.rows.contains(where: \.canChooseForCopy) }
     }
 
-    private var filteredItems: [ImportPreviewVisualItem] {
-        sortedItems(allItems.filter { item in
-            item.rows.contains(where: fileFilter.includes)
-        })
+    private var copyItemsByDate: [String: [ImportPreviewVisualItem]] {
+        Dictionary(grouping: copyItems, by: \.reviewDate)
     }
 
-    private var filePageCount: Int {
-        max(1, Int(ceil(Double(filteredItems.count) / Double(filePageSize))))
-    }
+    private struct FilePage {
+        let items: ArraySlice<ImportPreviewVisualItem>
+        let index: Int
+        let pageCount: Int
+        let itemCount: Int
 
-    private var currentFilePage: Int {
-        min(selection.page, filePageCount - 1)
-    }
-
-    private var pagedItems: [ImportPreviewVisualItem] {
-        let start = currentFilePage * filePageSize
-        let end = min(start + filePageSize, filteredItems.count)
-        guard start < end else {
-            return []
+        init(orderedItems: [ImportPreviewVisualItem], requestedIndex: Int, pageSize: Int) {
+            itemCount = orderedItems.count
+            pageCount = max(1, (itemCount + pageSize - 1) / pageSize)
+            index = min(requestedIndex, pageCount - 1)
+            let start = index * pageSize
+            items = orderedItems[start..<min(start + pageSize, itemCount)]
         }
-        return Array(filteredItems[start..<end])
-    }
 
-    private var selectedRow: ImportPreviewRow? {
-        rows.first { $0.id == selection.rowID }
+        var sectionsByDate: [String: [ImportPreviewVisualItem]] {
+            Dictionary(grouping: items, by: \.reviewDate)
+        }
     }
 
     var body: some View {
@@ -90,7 +107,10 @@ struct ImportFileBrowser: View {
             fileBrowserBody.onDisappear { thumbnailProvider.cancelAll() }
         } header: {
             VStack(alignment: .leading, spacing: 10) {
-                fileBrowserToolbar
+                if let copySelection {
+                    copySelectionToolbar.disabled(!copySelection.isEnabled)
+                }
+                if !isChoosingDates { fileBrowserToolbar }
                 if let sourceFilter {
                     ImportPlanOptionRow(
                         L10n.tr("Source"), maximumControlWidth: ImportFormLayout.compactSegmentedControlWidth
@@ -105,52 +125,170 @@ struct ImportFileBrowser: View {
                 .id(ScrollTarget.files)
                 .padding(14)
                 .background(
-                    .bar,
+                    AppSurfacePalette.contentBackground,
                     in: .rect(
                         topLeadingRadius: 8,
                         topTrailingRadius: 8
                     )
                 )
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(AppSurfacePalette.separator.opacity(0.55))
-                        .frame(height: 1)
-                }
+                .overlay(alignment: .bottom) { Divider() }
                 .zIndex(1)
+        }
+        .onChange(of: copySelection?.hasExclusions, initial: true) { _, excluded in
+            if excluded == true, copyMode == .allNew { copyMode = .files }
+        }
+        .onChange(of: copyMode) {
+            // The compact date list can replace a tall, already scrolled grid.
+            scrollToFiles()
         }
     }
 
     private var fileBrowserBody: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if isChoosingDates, let copySelection {
+                dateChoices(copySelection)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(L10n.tr("Import file preview"))
+            } else {
+                filePageContent
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 14)
+        .background(
+            AppSurfacePalette.contentBackground,
+            in: .rect(bottomLeadingRadius: 8, bottomTrailingRadius: 8)
+        )
+    }
+
+    private var filePageContent: some View {
+        let dates = isChoosingFiles ? copyItemsByDate : [:]
+        let orderedItems = isChoosingFiles
+            ? dates.keys.sorted(by: >).flatMap { dates[$0, default: []] }
+            : sortedItems(visualItems().filter { $0.rows.contains(where: fileFilter.includes) })
+        let page = FilePage(orderedItems: orderedItems, requestedIndex: selection.page, pageSize: filePageSize)
+        return Group {
             Group {
-                if filteredItems.isEmpty {
+                if page.items.isEmpty {
                     ContentUnavailableView(
                         L10n.tr("No Matching Files"),
                         systemImage: "line.3.horizontal.decrease.circle"
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if previewMode == .list {
-                    fileTable
+                    fileTable(page, dates: dates)
                 } else {
-                    fileGrid
+                    fileGrid(page, dates: dates)
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(L10n.tr("Import file preview"))
 
-            if filePageCount > 1 {
-                filePagination
+            if page.pageCount > 1 {
+                filePagination(page)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 14)
-        .background(
-            .bar,
-            in: .rect(
-                bottomLeadingRadius: 8,
-                bottomTrailingRadius: 8
+    }
+
+    private var copySelectionToolbar: some View {
+        ImportPlanOptionRow(
+            L10n.tr("Files to copy"), maximumControlWidth: ImportFormLayout.compactSegmentedControlWidth
+        ) {
+            ImportReviewSegmentedControl(
+                title: L10n.tr("Files to copy"),
+                selection: Binding(get: { copyMode }, set: setCopyMode),
+                options: ImportCopySelectionMode.allCases, optionTitle: \.title
             )
-        )
+            .accessibilityIdentifier("import.review.copy-scope")
+        }
+    }
+
+    private func setCopyMode(_ mode: ImportCopySelectionMode) {
+        guard copySelection?.isEnabled == true, mode != copyMode else { return }
+        selection.page = 0
+        selection.rowID = nil
+        focusedFileID = nil
+        copyMode = mode
+        copySelection?.applyCustomSelection(mode != .allNew)
+    }
+
+    private func bulkChoice(_ copySelection: CopySelection) -> some View {
+        let choice = copyChoice(for: rows)
+        return Button(choice.hasIncludedFiles ? L10n.tr("Clear selection") : L10n.tr("Select all")) {
+            copySelection.change(choice.ids, choice.hasIncludedFiles ? .exclude : .include)
+        }
+        .controlSize(.small)
+        .disabled(choice.isEmpty || !copySelection.isEnabled)
+        .accessibilityIdentifier("import.review.bulk-copy-selection")
+    }
+
+    private func dateChoices(_ copySelection: CopySelection) -> some View {
+        let choices: [String: ImportCopyChoice] = copyItemsByDate.compactMapValues { items in
+            let choice = copyChoice(for: items.flatMap(\.rows))
+            return choice.isEmpty ? nil : choice
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Spacer()
+                bulkChoice(copySelection)
+            }
+            if choices.isEmpty {
+                Text(L10n.tr("No files are selected for copying"))
+                    .foregroundStyle(.secondary)
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(choices.keys.sorted(by: >), id: \.self) { date in
+                    if let choice = choices[date] {
+                        dateChoiceRow(date, choice: choice)
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func dateChoiceRow(_ date: String, choice: ImportCopyChoice) -> some View {
+        let count = choice.unitCount
+        let files = count == 1 ? L10n.tr("1 file") : L10n.tr("\(count) files")
+        return HStack(spacing: 8) {
+            copyCheckbox(choice, title: date, showsTitle: true)
+                .accessibilityIdentifier("import.review.choose-date.\(date)")
+            Spacer(minLength: 8)
+            Text(L10n.tr("\(files) · \(L10n.fileSize(choice.byteCount))"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+    }
+
+    private func copyCheckbox(_ choice: ImportCopyChoice, title: String, showsTitle: Bool = false) -> some View {
+        ImportCopyChoiceToggle(choice: choice, title: title, showsTitle: showsTitle) {
+            copySelection?.change(choice.ids, .toggle)
+        }
+        .disabled(copySelection?.isEnabled != true)
+    }
+
+    private var quickLookButton: some View {
+        let row = rows.first { $0.id == selection.rowID }
+        return Button {
+            if let row { showQuickLook(row) }
+        } label: {
+            HStack(spacing: 5) {
+                Label(L10n.tr("Quick Look"), systemImage: "eye")
+                Text(L10n.tr("Space"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(row == nil)
+        .help(L10n.tr("Press Space for Quick Look"))
+        .accessibilityIdentifier("import.review.quick-look")
     }
 
     private var fileBrowserToolbar: some View {
@@ -158,24 +296,44 @@ struct ImportFileBrowser: View {
             HStack(spacing: 10) {
                 fileBrowserHeading
                 Spacer(minLength: 8)
-                filterPicker
-                modePicker
+                fileBrowserActions
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 fileBrowserHeading
-                HStack(spacing: 8) {
-                    filterMenu
-                    modePicker
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { fileBrowserActions }
+                    VStack(alignment: .leading, spacing: 8) { fileBrowserActions }
                 }
             }
         }
     }
 
+    @ViewBuilder
+    private var fileBrowserActions: some View {
+        if !isChoosingFiles { filterMenu }
+        if isChoosingFiles, let copySelection { bulkChoice(copySelection) }
+        modePicker
+        quickLookButton
+        if let showsFileDetails {
+            Button {
+                showsFileDetails.wrappedValue.toggle()
+            } label: {
+                Label(L10n.tr("File Details"), systemImage: "sidebar.trailing")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(selection.rowID == nil && !showsFileDetails.wrappedValue)
+            .help(L10n.tr("File Details"))
+            .accessibilityAddTraits(showsFileDetails.wrappedValue ? .isSelected : [])
+            .accessibilityIdentifier("import.review.file-details")
+        }
+    }
+
     private var fileBrowserHeading: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(L10n.tr("Files"))
-                .font(.headline)
+            if copySelection == nil { Text(L10n.tr("Files")).font(.headline) }
             Text(fileBrowserSubtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -183,21 +341,13 @@ struct ImportFileBrowser: View {
     }
 
     private var fileBrowserSubtitle: String {
-        let count = L10n.tr("\(filteredItems.count) of \(allItems.count)")
+        if isChoosingFiles {
+            return copyCount == 1 ? L10n.tr("1 file") : L10n.tr("\(copyCount) files")
+        }
+        let count = L10n.tr("\(fileCount(for: fileFilter)) of \(fileCount(for: .all))")
         return copyCount == 0
             ? L10n.tr("\(count) · Nothing selected")
             : count
-    }
-
-    private var filterPicker: some View {
-        ImportReviewSegmentedControl(
-            title: L10n.tr("File filter"),
-            selection: fileFilterBinding,
-            options: ImportPreviewFileFilter.allCases,
-            optionTitle: filterTitle
-        )
-        .frame(maxWidth: 430)
-        .accessibilityIdentifier("import.review.file-filter")
     }
 
     private var filterMenu: some View {
@@ -206,8 +356,10 @@ struct ImportFileBrowser: View {
                 Text(filterTitle(filter)).tag(filter)
             }
         }
+        .labelsHidden()
         .pickerStyle(.menu)
-        .frame(maxWidth: 180)
+        .controlSize(.small)
+        .accessibilityIdentifier("import.review.file-filter")
     }
 
     private var modePicker: some View {
@@ -218,58 +370,80 @@ struct ImportFileBrowser: View {
             optionTitle: { $0 == .list ? L10n.tr("List") : L10n.tr("Grid") },
             systemImage: { $0 == .list ? "list.bullet" : "square.grid.2x2" }
         )
-        .frame(width: 120)
+        .frame(width: 88)
         .accessibilityIdentifier("import.review.preview-mode")
     }
 
-    private var fileTable: some View {
+    private func fileTable(_ page: FilePage, dates: [String: [ImportPreviewVisualItem]]) -> some View {
         ScrollView(.horizontal) {
-            fileTableRows
+            fileTableRows(page, dates: dates)
                 .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
                     // Leave room for the column minimums and the disclosure indentation.
-                    max(width, 700)
+                    max(width, isChoosingFiles ? 730 : 700)
                 }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .onKeyPress(.space) {
-            presentSelectedQuickLook()
-            return .handled
-        }
         .accessibilityIdentifier("import.review.file-table")
     }
 
-    private var fileTableRows: some View {
+    private func fileTableRows(_ page: FilePage, dates: [String: [ImportPreviewVisualItem]]) -> some View {
         LazyVStack(spacing: 0) {
             fileListHeader
-
-            ForEach(pagedItems) { item in
-                if item.rows.count == 1 {
-                    previewListButton(row: item.primaryRow)
-                } else {
-                    DisclosureGroup {
-                        ForEach(item.rows) { row in
-                            previewListButton(row: row)
-                                .padding(.leading, 8)
-                        }
-                    } label: {
-                        ImportPreviewListGroupLabel(
-                            item: item,
-                            destinationText: destinationText(for: item.primaryRow)
-                        )
-                        .contextMenu {
-                            ReimportSelectionActions(rows: item.rows, setReimportSelection: reimportAction(item.primaryRow))
-                        }
-                    }
-                    .disclosureGroupStyle(FullWidthDisclosureGroupStyle())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 2)
+            if isChoosingFiles {
+                let sections = page.sectionsByDate
+                ForEach(sections.keys.sorted(by: >), id: \.self) { date in
+                    dateGroupHeader(date, items: dates[date, default: []])
+                    ForEach(sections[date, default: []], content: tableItem)
                 }
+            } else {
+                ForEach(page.items, content: tableItem)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func tableItem(_ item: ImportPreviewVisualItem) -> some View {
+        if item.rows.count == 1 {
+            previewListButton(row: item.primaryRow, sidecarDescription: item.sidecarDescription)
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                if isChoosingFiles, item.usesGroupCopyCheckbox {
+                    listCopyChoice(copyChoice(for: item.rows), title: item.title, id: item.primaryRow.id)
+                        .padding(.top, 4)
+                }
+                DisclosureGroup {
+                    ForEach(item.rows) { row in
+                        previewListButton(row: row, showsCopyChoice: !item.usesGroupCopyCheckbox)
+                            .padding(.leading, 8)
+                    }
+                } label: {
+                    ImportPreviewListGroupLabel(
+                        item: item,
+                        destinationText: destinationText(for: item.primaryRow)
+                    )
+                    .contextMenu {
+                        ReimportSelectionActions(rows: item.rows, setReimportSelection: reimportAction(item.primaryRow))
+                    }
+                }
+                .disclosureGroupStyle(FullWidthDisclosureGroupStyle())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func dateGroupHeader(_ date: String, items: [ImportPreviewVisualItem]) -> some View {
+        let choice = copyChoice(for: items.flatMap(\.rows))
+        if !choice.isEmpty {
+            dateChoiceRow(date, choice: choice)
+                .background(.fill.tertiary)
         }
     }
 
     private var fileListHeader: some View {
         HStack(spacing: 12) {
+            if isChoosingFiles { Color.clear.frame(width: 18, height: 1) }
             Text(L10n.tr("Status"))
                 .frame(width: 112, alignment: .leading)
             Text(L10n.tr("File"))
@@ -289,75 +463,81 @@ struct ImportFileBrowser: View {
         .accessibilityHidden(true)
     }
 
-    private var fileGrid: some View {
+    @ViewBuilder
+    private func fileGrid(_ page: FilePage, dates: [String: [ImportPreviewVisualItem]]) -> some View {
+        if isChoosingFiles {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                let sections = page.sectionsByDate
+                ForEach(sections.keys.sorted(by: >), id: \.self) { date in
+                    dateGroupHeader(date, items: dates[date, default: []])
+                    grid(sections[date, default: []][...])
+                }
+            }
+        } else {
+            grid(page.items)
+        }
+    }
+
+    private func grid(_ items: ArraySlice<ImportPreviewVisualItem>) -> some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 155, maximum: 240), spacing: 10)],
             alignment: .leading,
             spacing: 10
         ) {
-            ForEach(pagedItems) { item in
-                Button {
-                    selection.rowID = item.primaryRow.id
-                } label: {
+            ForEach(items) { item in
+                previewButton(for: item.primaryRow) {
                     ImportPreviewGridCell(
                         item: item,
                         isSelected: item.rows.contains { $0.id == selection.rowID },
                         thumbnailProvider: thumbnailProvider
                     )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .simultaneousGesture(TapGesture(count: 2).onEnded {
-                    selection.rowID = item.primaryRow.id
-                    showQuickLook(item.primaryRow)
-                })
-                .onKeyPress(.space) {
-                    selection.rowID = item.primaryRow.id
-                    showQuickLook(item.primaryRow)
-                    return .handled
                 }
                 .contextMenu {
                     ReimportSelectionActions(rows: item.rows, setReimportSelection: reimportAction(item.primaryRow))
                 }
-                .accessibilityHint(L10n.tr("Press Space for Quick Look"))
                 .accessibilityIdentifier("import.review.grid-item.\(item.primaryRow.id)")
+                .overlay(alignment: .topLeading) {
+                    let choice = copyChoice(for: item.rows)
+                    if isChoosingFiles, !choice.isEmpty {
+                        fileCopyCheckbox(choice, title: item.title, id: item.primaryRow.id)
+                            .padding(4)
+                            .background(.regularMaterial, in: .rect(cornerRadius: 5))
+                            .padding(5)
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
-        .onKeyPress(.space) {
-            presentSelectedQuickLook()
-            return .handled
-        }
     }
 
-    private var filePagination: some View {
+    private func filePagination(_ page: FilePage) -> some View {
         HStack(spacing: 10) {
-            Text(filePageRangeText)
+            Text(filePageRangeText(page))
                 .foregroundStyle(.secondary)
 
             Spacer(minLength: 8)
 
             Button {
-                selection.page = max(0, currentFilePage - 1)
+                selection.page = max(0, page.index - 1)
                 selection.rowID = nil
             } label: {
                 Label(L10n.tr("Previous Page"), systemImage: "chevron.left")
             }
             .labelStyle(.iconOnly)
-            .disabled(currentFilePage == 0)
+            .disabled(page.index == 0)
             .help(L10n.tr("Previous page"))
 
-            Text(L10n.tr("Page \(currentFilePage + 1) of \(filePageCount)"))
+            Text(L10n.tr("Page \(page.index + 1) of \(page.pageCount)"))
                 .monospacedDigit()
 
             Button {
-                selection.page = min(filePageCount - 1, currentFilePage + 1)
+                selection.page = min(page.pageCount - 1, page.index + 1)
                 selection.rowID = nil
             } label: {
                 Label(L10n.tr("Next Page"), systemImage: "chevron.right")
             }
             .labelStyle(.iconOnly)
-            .disabled(currentFilePage == filePageCount - 1)
+            .disabled(page.index == page.pageCount - 1)
             .help(L10n.tr("Next page"))
         }
         .font(.caption)
@@ -365,10 +545,10 @@ struct ImportFileBrowser: View {
         .accessibilityLabel(L10n.tr("File pages"))
     }
 
-    private var filePageRangeText: String {
-        let start = currentFilePage * filePageSize + 1
-        let end = min(start + filePageSize - 1, filteredItems.count)
-        return L10n.tr("Showing \(start)\u{2013}\(end) of \(filteredItems.count)")
+    private func filePageRangeText(_ page: FilePage) -> String {
+        let start = page.index * filePageSize + 1
+        let end = start + page.items.count - 1
+        return L10n.tr("Showing \(start)\u{2013}\(end) of \(page.itemCount)")
     }
 
     private var fileFilterBinding: Binding<ImportPreviewFileFilter> {
@@ -380,10 +560,11 @@ struct ImportFileBrowser: View {
     }
 
     private func filterTitle(_ filter: ImportPreviewFileFilter) -> String {
-        let count = allItems.filter { item in
-            item.rows.contains(where: filter.includes)
-        }.count
-        return "\(filter.title) \(count)"
+        "\(filter.title) \(fileCount(for: filter))"
+    }
+
+    private func fileCount(for filter: ImportPreviewFileFilter) -> Int {
+        Set(rows.lazy.filter(filter.includes).map(\.copyUnitKey)).count
     }
 
     private func sortedItems(_ items: [ImportPreviewVisualItem]) -> [ImportPreviewVisualItem] {
@@ -404,23 +585,45 @@ struct ImportFileBrowser: View {
             .map(\.element)
     }
 
-    private func previewListButton(row: ImportPreviewRow) -> some View {
-        Button {
-            selection.rowID = row.id
-        } label: {
+    @ViewBuilder
+    private func previewListButton(
+        row: ImportPreviewRow, showsCopyChoice: Bool = true, sidecarDescription: String? = nil
+    ) -> some View {
+        if isChoosingFiles, showsCopyChoice {
+            HStack(spacing: 0) {
+                listCopyChoice(copyChoice(for: [row]), title: row.filename, id: row.id)
+                listPreviewButton(row: row, sidecarDescription: sidecarDescription)
+            }
+            .padding(.leading, 10)
+        } else {
+            listPreviewButton(row: row, sidecarDescription: sidecarDescription)
+        }
+    }
+
+    @ViewBuilder
+    private func listCopyChoice(_ choice: ImportCopyChoice, title: String, id: Int64) -> some View {
+        if choice.isEmpty {
+            Color.clear.frame(width: 18, height: 1)
+        } else {
+            fileCopyCheckbox(choice, title: title, id: id)
+        }
+    }
+
+    private func fileCopyCheckbox(_ choice: ImportCopyChoice, title: String, id: Int64) -> some View {
+        copyCheckbox(choice, title: L10n.tr("Copy \(title)"))
+            .accessibilityIdentifier("import.review.choose-file.\(id)")
+    }
+
+    private func listPreviewButton(row: ImportPreviewRow, sidecarDescription: String?) -> some View {
+        let fileContext = [sourceNames[row.id], sidecarDescription].compactMap { $0 }.joined(separator: " · ")
+        return previewButton(for: row) {
             ImportPreviewListRow(
                 row: row,
                 destinationText: destinationText(for: row),
                 isSelected: selection.rowID == row.id,
-                sourceName: sourceNames[row.id]
+                fileContext: fileContext
             )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
-            selection.rowID = row.id
-            showQuickLook(row)
-        })
         .contextMenu {
             Button(L10n.tr("Quick Look")) {
                 selection.rowID = row.id
@@ -428,6 +631,41 @@ struct ImportFileBrowser: View {
             }
             ReimportSelectionActions(rows: [row], setReimportSelection: reimportAction(row))
         }
+    }
+
+    private func previewButton<Label: View>(
+        for row: ImportPreviewRow, @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button {
+            selection.rowID = row.id
+            focusedFileID = row.id
+        } label: {
+            label()
+                .contentShape(Rectangle())
+                .overlay {
+                    if focusedFileID == row.id {
+                        RoundedRectangle(cornerRadius: previewMode == .grid ? 9 : 3)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focusedFileID, equals: row.id)
+        .onKeyPress(.space, phases: .down) { press in
+            guard press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else {
+                return .ignored
+            }
+            selection.rowID = row.id
+            showQuickLook(row)
+            return .handled
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            selection.rowID = row.id
+            showQuickLook(row)
+        })
         .accessibilityHint(L10n.tr("Press Space for Quick Look"))
     }
 
@@ -447,7 +685,7 @@ struct ImportFileBrowser: View {
         row.visualGroupID.map { GroupKey(source: sourceNames[row.id], group: $0) }
     }
 
-    private func visualItems() -> [ImportPreviewVisualItem] {
+    private func visualItems(splitSidecars: Bool = false) -> [ImportPreviewVisualItem] {
         let pairs = rows.compactMap { row in groupKey(for: row).map { ($0, row) } }
         var groups = Dictionary(grouping: pairs, by: \.0).mapValues { $0.map(\.1) }
         var items: [ImportPreviewVisualItem] = []
@@ -455,9 +693,19 @@ struct ImportFileBrowser: View {
             let sourceName = sourceNames[row.id]
             if let key = groupKey(for: row) {
                 guard let members = groups.removeValue(forKey: key) else { continue }
-                items.append(ImportPreviewVisualItem(
-                    id: "group:\(row.id)", rows: members, totalGroupCount: members.count, sourceName: sourceName
-                ))
+                if splitSidecars && row.visualGroupKind == .videoSidecars {
+                    let videoName = members.first { $0.mediaKind == .video }?.filename
+                    items.append(contentsOf: members.map { member in
+                        ImportPreviewVisualItem(
+                            id: "file:\(member.id)", rows: [member], totalGroupCount: 1, sourceName: sourceNames[member.id],
+                            associatedVideoName: member.mediaKind == .video ? nil : videoName
+                        )
+                    })
+                } else {
+                    items.append(ImportPreviewVisualItem(
+                        id: "group:\(row.id)", rows: members, totalGroupCount: members.count, sourceName: sourceName
+                    ))
+                }
             } else {
                 items.append(ImportPreviewVisualItem(
                     id: "file:\(row.id)", rows: [row], totalGroupCount: 1, sourceName: sourceName
@@ -466,15 +714,6 @@ struct ImportFileBrowser: View {
         }
         return items
     }
-
-    private func presentSelectedQuickLook() {
-        guard let selectedRow else {
-            return
-        }
-        showQuickLook(selectedRow)
-    }
-
-
 }
 
 private enum ImportPreviewMode: String {
@@ -602,7 +841,7 @@ private struct ImportPreviewListRow: View {
     let row: ImportPreviewRow
     let destinationText: String
     let isSelected: Bool
-    let sourceName: String?
+    let fileContext: String
 
     var body: some View {
         HStack(spacing: 12) {
@@ -613,8 +852,8 @@ private struct ImportPreviewListRow: View {
                 Text(row.filename)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let sourceName {
-                    Text(sourceName)
+                if !fileContext.isEmpty {
+                    Text(fileContext)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -653,7 +892,7 @@ private struct ImportPreviewListRow: View {
     private var accessibilityLabel: String {
         let size = L10n.fileSize(row.size)
         let details = "\(row.filename), \(row.status), \(row.mediaKind.displayTitle), \(size), \(destinationText)"
-        return [sourceName, details].compactMap { $0 }.joined(separator: ", ")
+        return fileContext.isEmpty ? details : "\(fileContext), \(details)"
     }
 }
 
@@ -662,9 +901,32 @@ private struct ImportPreviewVisualItem: Identifiable {
     let rows: [ImportPreviewRow]
     let totalGroupCount: Int
     let sourceName: String?
+    let associatedVideoName: String?
+    let primaryRow: ImportPreviewRow
+    var reviewDate: String { primaryRow.photoPairDate ?? primaryRow.date }
 
-    var primaryRow: ImportPreviewRow {
-        if rows.first?.visualGroupKind == .rawJPEG {
+    init(
+        id: String, rows: [ImportPreviewRow], totalGroupCount: Int, sourceName: String?,
+        associatedVideoName: String? = nil
+    ) {
+        self.id = id
+        self.rows = rows
+        self.totalGroupCount = totalGroupCount
+        self.sourceName = sourceName
+        self.associatedVideoName = associatedVideoName
+        self.primaryRow = Self.findPrimaryRow(in: rows)
+    }
+
+    var sidecarDescription: String? {
+        associatedVideoName.map { "\(L10n.tr("Support file")) · \($0)" }
+    }
+
+    var isPhotoPair: Bool { rows.first?.visualGroupKind == .rawJPEG }
+    var usesGroupCopyCheckbox: Bool { rows.first?.copySelectionGroupKey != nil }
+
+    private static func findPrimaryRow(in rows: [ImportPreviewRow]) -> ImportPreviewRow {
+        guard rows.count > 1 else { return rows[0] }
+        if rows[0].visualGroupKind == .rawJPEG {
             return rows.first(where: { ["jpg", "jpeg"].contains(URL(fileURLWithPath: $0.filename).pathExtension.lowercased()) })
                 ?? rows[0]
         }
@@ -678,7 +940,7 @@ private struct ImportPreviewVisualItem: Identifiable {
     }
 
     var title: String {
-        if rows.first?.visualGroupKind == .rawJPEG {
+        if isPhotoPair {
             return URL(fileURLWithPath: primaryRow.filename).deletingPathExtension().lastPathComponent
         }
         return primaryRow.filename
@@ -695,6 +957,9 @@ private struct ImportPreviewVisualItem: Identifiable {
                 ? L10n.tr("RAW + JPEG · \(rows.count) files")
                 : L10n.tr("\(primaryRow.mediaKind.displayTitle) · \(rows.count) of \(totalGroupCount) paired files")
         case .videoSidecars:
+            if totalGroupCount == 1 {
+                return sidecarDescription ?? primaryRow.mediaKind.displayTitle
+            }
             if rows.count == totalGroupCount {
                 return L10n.tr("Video + \(max(0, rows.count - 1)) sidecars")
             }
@@ -743,10 +1008,6 @@ private struct ImportPreviewGridCell: View {
             isSelected ? Color.accentColor.opacity(0.14) : Color.clear,
             in: RoundedRectangle(cornerRadius: 9)
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1)
-        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .onAppear {
@@ -855,11 +1116,25 @@ private struct ImportPreviewGridCell: View {
 
 struct ImportFileInspector: View {
     @Environment(\.locale) private var locale
-    let row: ImportPreviewRow
+    let row: ImportPreviewRow?
     let quickLookAction: () -> Void
     let setReimportSelection: ((Set<Int64>, Bool) -> Void)?
 
     var body: some View {
+        Group {
+            if let row {
+                details(for: row)
+            } else {
+                ContentUnavailableView(
+                    L10n.tr("File Details"), systemImage: "sidebar.trailing",
+                    description: Text(L10n.tr("Select a file to see its details"))
+                )
+            }
+        }
+        .navigationTitle(L10n.tr("File Details"))
+    }
+
+    private func details(for row: ImportPreviewRow) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(row.filename)
@@ -895,7 +1170,7 @@ struct ImportFileInspector: View {
             }
             .padding()
         }
-        .navigationTitle(L10n.tr("File Details"))
+        .accessibilityIdentifier("import.review.file-inspector")
     }
 
     private func inspectorField(_ title: String, value: String) -> some View {

@@ -38,8 +38,7 @@ struct ImportWorkflowRecommenderTests {
         let profile = ImportWorkflowRecommender().recommend(
             files: [
                 file(filename: "C0001.MP4", ext: ".mp4", size: 80_000_000, mediaKind: .video),
-                file(filename: "C0001.JPG", ext: ".jpg", size: 240_000, mediaKind: .photo),
-                file(filename: "C0002.jpeg", ext: ".jpeg", size: 999_999, mediaKind: .photo)
+                file(filename: "C0001.JPG", ext: ".jpg", size: 240_000, mediaKind: .photo)
             ]
         )
 
@@ -47,7 +46,23 @@ struct ImportWorkflowRecommenderTests {
         #expect(profile.confidence == .exact)
         #expect(profile.photoCount == 0)
         #expect(profile.videoCount == 1)
-        #expect(profile.sidecarCount == 2)
+        #expect(profile.sidecarCount == 1)
+    }
+
+    @Test("small unassociated JPEGs remain original photos on mixed cards")
+    func keepsUnassociatedJPEGsOnMixedCards() {
+        let profile = ImportWorkflowRecommender().recommend(
+            files: [
+                file(filename: "Clips/CLIP_0001.MP4", ext: ".mp4", size: 38_000, mediaKind: .video),
+                file(filename: "Photos/DSC_2411.JPG", ext: ".jpg", size: 225_115, mediaKind: .photo),
+                file(filename: "Photos/CLIP_0001.JPG", ext: ".jpg", size: 300_000, mediaKind: .photo)
+            ]
+        )
+
+        #expect(profile.recommendedWorkflow == .mixedShootSession)
+        #expect(profile.photoCount == 2)
+        #expect(profile.videoCount == 1)
+        #expect(profile.sidecarCount == 0)
     }
 
     @Test("keeps tiny JPEGs as photos on photo-only cards")
@@ -77,6 +92,25 @@ struct ImportWorkflowRecommenderTests {
         #expect(profile.sidecarCount == 0)
         #expect(profile.unsupportedCount == 0)
         #expect(profile.recommendedWorkflow == .footageBackup)
+    }
+
+    @Test("counts an Insta360 thumbnail as support and retains unrelated JPEG photos", arguments: [false, true])
+    func classifiesInsta360Thumbnail(hasPhoto: Bool) {
+        let stem = "VID_20181001_210458_00_002"
+        var files = [
+            file(filename: "\(stem).insv", ext: ".insv", size: 400_000_000, mediaKind: .video),
+            file(filename: "\(stem).JPG", ext: ".jpg", size: 7_000, mediaKind: .photo)
+        ]
+        if hasPhoto {
+            files.append(file(filename: "Photo.JPG", ext: ".jpg", size: 7_000, mediaKind: .photo))
+        }
+
+        let profile = ImportWorkflowRecommender().recommend(files: files)
+
+        #expect(profile.videoCount == 1)
+        #expect(profile.sidecarCount == 1)
+        #expect(profile.photoCount == (hasPhoto ? 1 : 0))
+        #expect(profile.recommendedWorkflow == (hasPhoto ? .mixedShootSession : .footageBackup))
     }
 
     @Test("counts an older dual-master Insta360 set as one video")

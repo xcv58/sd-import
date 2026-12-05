@@ -327,9 +327,23 @@ public struct JobRepository {
         jobID: String,
         finalStatus: ImportJobStatus,
         completedAt: Date? = Date(),
-        needsDestinationReview: Bool? = nil
+        needsDestinationReview: Bool? = nil,
+        invalidatingDestinationMatchesAt paths: Set<String> = []
     ) throws {
         try pool.write { db in
+            for path in paths {
+                try db.execute(
+                    sql: """
+                    UPDATE job_files
+                    SET decision = ?, known_source = NULL, copy_status = ?, error = NULL, completed_at = NULL
+                    WHERE job_id = ? AND dest_path = ? AND known_source = ? AND copy_status = ?
+                    """,
+                    arguments: [
+                        FileDecision.new.databaseValue, CopyStatus.pending.databaseValue, jobID, path,
+                        KnownFileSource.destination.rawValue, CopyStatus.skipped.databaseValue
+                    ]
+                )
+            }
             let totals = try recordingAwareTotals(jobID: jobID, db: db)
             try db.execute(
                 sql: """
@@ -345,7 +359,7 @@ public struct JobRepository {
                     completed_at = ?,
                     needs_destination_review = COALESCE(?, needs_destination_review),
                     recovery_finalization = CASE
-                        WHEN recovery_finalization = 'totals' THEN CASE
+                        WHEN recovery_finalization = 'totals' OR ? THEN CASE
                             WHEN summary_json_path IS NOT NULL OR summary_markdown_path IS NOT NULL THEN 'reports'
                         END
                         ELSE recovery_finalization
@@ -363,6 +377,7 @@ public struct JobRepository {
                     finalStatus.databaseValue,
                     DateCoding.optionalString(from: completedAt),
                     needsDestinationReview,
+                    !paths.isEmpty,
                     jobID
                 ]
             )

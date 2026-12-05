@@ -37,7 +37,7 @@ public struct ReportWriter {
         return ReportPaths(jsonURL: jsonURL, markdownURL: markdownURL)
     }
 
-    func rewriteReports(jobID: String, jobRepository: JobRepository) throws {
+    public func rewriteReports(jobID: String, jobRepository: JobRepository) throws {
         guard let (job, finalization) = try jobRepository.fetchJobForRecovery(id: jobID) else {
             throw SDImportError.jobNotFound(jobID)
         }

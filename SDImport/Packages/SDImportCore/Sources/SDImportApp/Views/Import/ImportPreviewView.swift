@@ -8,6 +8,7 @@ struct ImportPreviewView: View {
     @Environment(\.locale) private var locale
     @State private var fileSelection = ImportFileBrowser.Selection()
     @State private var showsDateCustomization = false
+    @State private var showsFileDetails = false
     @StateObject private var quickLook = ImportQuickLookController()
     @AccessibilityFocusState private var reviewHeadingIsFocused: Bool
 
@@ -20,11 +21,16 @@ struct ImportPreviewView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            reviewHeader
-            ScrollViewReader { scroll in
+        ScrollViewReader { scroll in
+            VStack(spacing: 0) {
+                reviewHeader {
+                    scroll.scrollTo(ImportFileBrowser.ScrollTarget.plan, anchor: .top)
+                }
                 AppPage(status: model.folderAccessFeedback?.text, statusRole: .error, maxContentWidth: .infinity) {
-                    previewContent.disabled(isUpdatingReimportSelection)
+                    previewContent {
+                        scroll.scrollTo(ImportFileBrowser.ScrollTarget.files, anchor: .top)
+                    }
+                    .disabled(isUpdatingReimportSelection)
                 }
                 .onChange(of: fileSelection.filter) { _, filter in
                     guard filter != nil else { return }
@@ -34,21 +40,18 @@ struct ImportPreviewView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if model.previewTotals.copyFiles > 0 {
-                ImportReviewFooter()
-                    .environmentObject(model)
-            }
+            ImportReviewFooter()
         }
-        .inspector(isPresented: inspectorBinding) {
-            if let selectedRow {
-                ImportFileInspector(
-                    row: selectedRow,
-                    quickLookAction: { quickLook.present(row: selectedRow, among: model.previewRows) },
-                    setReimportSelection: updateReimportSelection
-                )
-                .frame(minWidth: 260, idealWidth: 300)
-                .disabled(isUpdatingReimportSelection)
-            }
+        .inspector(isPresented: $showsFileDetails) {
+            ImportFileInspector(
+                row: selectedRow,
+                quickLookAction: {
+                    if let selectedRow { quickLook.present(row: selectedRow, among: model.previewRows) }
+                },
+                setReimportSelection: updateReimportSelection
+            )
+            .frame(minWidth: 260, idealWidth: 300)
+            .disabled(isUpdatingReimportSelection)
         }
         .onChange(of: model.cardPath) {
             resetFileBrowser()
@@ -62,32 +65,44 @@ struct ImportPreviewView: View {
         .onDisappear { quickLook.dismiss() }
     }
 
-    private var previewContent: some View {
+    private func previewContent(scrollToFiles: @escaping () -> Void) -> some View {
         LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
             ImportSourceSummaryView(
                 allowsChange: true,
                 allowsRescan: model.currentSummary.map { !model.needsRescan($0.jobID) } == true,
                 compact: true
             )
-            if model.previewTotals.copyFiles == 0 {
-                zeroCopyCard
-            } else {
-                importPlanCard
-            }
             ImportFileBrowser(
                 selection: $fileSelection, rows: model.previewRows, copyCount: model.previewTotals.copyFiles,
                 reimportAction: { _ in updateReimportSelection },
-                showQuickLook: { quickLook.present(row: $0, among: model.previewRows) }
+                showQuickLook: { quickLook.present(row: $0, among: model.previewRows) },
+                copySelection: .init(
+                    hasExclusions: model.hasCustomImportFileSelection,
+                    isEnabled: model.canEditImportFileSelection,
+                    change: { model.changeImportFileSelection($0, change: $1) },
+                    applyCustomSelection: { model.applyCustomImportFileSelection($0) }
+                ),
+                showsFileDetails: $showsFileDetails,
+                scrollToFiles: scrollToFiles
             )
+            Group {
+                if model.previewTotals.copyFiles == 0, !model.hasCustomImportFileSelection {
+                    zeroCopyCard
+                } else {
+                    importPlanCard
+                }
+            }
+            .id(ImportFileBrowser.ScrollTarget.plan)
         }
     }
 
     private func resetFileBrowser() {
         quickLook.dismiss()
         fileSelection = .init()
+        showsFileDetails = false
     }
 
-    private var reviewHeader: some View {
+    private func reviewHeader(openPlan: @escaping () -> Void) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.tr("Review import"))
@@ -113,8 +128,9 @@ struct ImportPreviewView: View {
                 .disabled(isUpdatingReimportSelection)
             }
 
-            ImportReviewPrimaryAction()
-                .environmentObject(model)
+            Button(L10n.tr("Import Plan"), action: openPlan)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("import.review.show-plan")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -476,16 +492,6 @@ struct ImportPreviewView: View {
         }
     }
 
-    private var inspectorBinding: Binding<Bool> {
-        Binding {
-            selectedRow != nil
-        } set: { isPresented in
-            if !isPresented {
-                fileSelection.rowID = nil
-            }
-        }
-    }
-
     private var mediaSelectionBinding: Binding<ImportMediaSelection> {
         Binding {
             model.importMediaSelection
@@ -694,6 +700,7 @@ private struct ImportReviewFooter: View {
         HStack(spacing: 10) {
             Image(systemName: statusSystemImage)
                 .foregroundStyle(statusColor)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(statusTitle)
@@ -702,14 +709,11 @@ private struct ImportReviewFooter: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            .accessibilityElement(children: .combine)
 
             Spacer(minLength: 12)
 
-            if model.canImportPlannedFiles {
-                Text(L10n.tr("Press Return to start"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            ImportReviewPrimaryAction()
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 10)
@@ -717,7 +721,6 @@ private struct ImportReviewFooter: View {
         .overlay(alignment: .top) {
             Divider()
         }
-        .accessibilityElement(children: .combine)
     }
 
     private var summary: String {

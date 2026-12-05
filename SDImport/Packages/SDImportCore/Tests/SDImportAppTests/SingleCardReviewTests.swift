@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SDImportCommerce
 import SDImportCore
 import Testing
@@ -7,6 +8,150 @@ import Testing
 
 @MainActor
 struct SingleCardReviewTests {
+    enum DuplicateRemoval: CaseIterable {
+        case never, beforeCheckbox, afterCheckbox
+    }
+
+    @Test("Editing an unrelated checkbox preserves destination matches and requires review if they disappear",
+          arguments: DuplicateRemoval.allCases)
+    func preservesDestinationMatchAfterEditingAnotherFile(removal: DuplicateRemoval) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("Match.jpg", date), ("Keep.jpg", date), ("LeaveOut.jpg", date)
+        ], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let initial = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        let existingCopy = URL(fileURLWithPath: try #require(initial.destinationPath))
+        let manager = FileManager.default
+        try manager.createDirectory(at: existingCopy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.copyItem(at: URL(fileURLWithPath: initial.sourcePath), to: existingCopy)
+        try manager.setAttributes([.modificationDate: date], ofItemAtPath: existingCopy.path)
+        try await fixture.scan()
+        let duplicate = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        try #require(duplicate.disposition == .alreadyExists)
+
+        let unchecked = try #require(model.previewRows.first { $0.filename == "LeaveOut.jpg" })
+        if removal == .beforeCheckbox { try manager.removeItem(at: existingCopy) }
+        model.changeImportFileSelection([unchecked.id], change: .exclude)
+        if removal != .beforeCheckbox {
+            #expect(model.previewRows.first { $0.id == duplicate.id }?.disposition == .alreadyExists)
+        }
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Keep.jpg"])
+
+        if removal == .afterCheckbox { try manager.removeItem(at: existingCopy) }
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        if removal != .never {
+            #expect(model.currentImportReceipt == nil)
+            #expect(model.folderAccessFeedback?.text == L10n.tr("The import plan changed. Review it before copying."))
+            let missing = try #require(model.previewRows.first { $0.id == duplicate.id })
+            #expect(missing.willCopy)
+            model.importCurrentJob()
+            try await fixture.waitForWork()
+            let receipt = try #require(model.currentImportReceipt)
+            #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Keep.jpg", "Match.jpg"])
+        } else {
+            let receipt = try #require(model.currentImportReceipt)
+            #expect(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename) == ["Keep.jpg"])
+            let skipped = ImportReceiptTotals(files: receipt.files).skippedBreakdown
+            #expect(skipped.alreadyPresent == 1)
+            #expect(skipped.leftOutBySelection == 1)
+        }
+    }
+
+    @Test("A verified duplicate that disappears during copy is absent from the receipt")
+    func rechecksDestinationMatchDuringCopy() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let removal = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(
+            files: [("Match.jpg", date), ("Keep.jpg", date), ("LeaveOut.jpg", date)],
+            observeCopyProgress: { progress in
+                guard progress.currentSourcePath?.hasSuffix("/Keep.jpg") == true else { return }
+                removal.withLock { path in
+                    guard let existing = path else { return }
+                    path = nil
+                    do {
+                        try FileManager.default.removeItem(at: existing)
+                    } catch {
+                        Issue.record("Could not remove the previously verified copy: \(error)")
+                    }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let match = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        let destination = URL(fileURLWithPath: try #require(match.destinationPath))
+        let manager = FileManager.default
+        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.copyItem(atPath: match.sourcePath, toPath: destination.path)
+        try manager.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+        try await fixture.scan()
+        try #require(model.previewRows.first { $0.filename == "Match.jpg" }?.disposition == .alreadyExists)
+        let unwanted = try #require(model.previewRows.first { $0.filename == "LeaveOut.jpg" })
+        model.changeImportFileSelection([unwanted.id], change: .exclude)
+        removal.withLock { $0 = destination }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        #expect(!manager.fileExists(atPath: destination.path))
+        #expect(model.currentImportReceipt == nil)
+        #expect(model.folderAccessFeedback?.text == L10n.tr("The import plan changed. Review it before copying."))
+        #expect(model.selectedJobFiles.filter { $0.copyStatus == .copied }.map(\.filename) == ["Keep.jpg"])
+        #expect(ImportReceiptTotals(files: model.selectedJobFiles).skippedBreakdown.alreadyPresent == 0)
+    }
+
+    @Test("An unavailable separate destination blocks only the media it would receive",
+          arguments: [false, true])
+    func ignoresUnavailableDestinationAfterUncheckingItsFiles(excludesVideo: Bool) async throws {
+        let photo = "Photo.jpg"
+        let video = "Video.mp4"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [(photo, date), (video, date)], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        let manager = FileManager.default
+        let videos = fixture.destination.appendingPathComponent("Videos", isDirectory: true)
+        let photos = fixture.destination.appendingPathComponent("Photos", isDirectory: true)
+        for folder in [photos, videos] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let model = fixture.model
+        model.selectPhotosPath(photos.path)
+        model.selectVideosPath(videos.path)
+        try await fixture.scan()
+        model.useImportMediaSelection(.photosAndVideos)
+        model.useDestinationLayout(.separateMediaFolders)
+        try #require(model.canImportPlannedFiles)
+
+        let unusedRoot = excludesVideo ? videos : photos
+        let keptRoot = excludesVideo ? photos : videos
+        try manager.removeItem(at: unusedRoot)
+        try Data("Unavailable folder".utf8).write(to: unusedRoot)
+        model.validatePaths()
+        #expect(!model.canImportPlannedFiles)
+
+        let excluded = try #require(model.previewRows.first { $0.filename == (excludesVideo ? video : photo) })
+        let keptFilename = excludesVideo ? photo : video
+        model.changeImportFileSelection([excluded.id], change: .exclude)
+        #expect(model.importMediaSelection == .photosAndVideos)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [keptFilename])
+        #expect(model.canImportPlannedFiles)
+        #expect(model.importReadinessMessage == nil)
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        #expect(copied.map(\.filename) == [keptFilename])
+        let copiedPath = try #require(copied.first?.finalDestinationPath)
+        #expect(copiedPath.hasPrefix(keptRoot.path + "/"))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: copiedPath)) == Data(keptFilename.utf8))
+    }
+
     @Test("Single-card Footage Backup offers support files and copies them only after opt-in",
           arguments: [false, true])
     func optionalCameraSupportFiles(optIn: Bool) async throws {
@@ -55,6 +200,337 @@ struct SingleCardReviewTests {
             let url = URL(fileURLWithPath: path)
             #expect(try Data(contentsOf: url) == Data(file.filename.utf8))
         }
+    }
+
+    @Test("A small original JPEG is copied alongside an unrelated video")
+    func copiesOriginalJPEGOnMixedCard() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [("DSC_2411.JPG", date), ("CLIP_0001.MP4", date)])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        #expect(model.importMediaSelection == .photosAndVideos)
+        #expect(model.previewSupportFileCount == 0)
+        #expect(Set(model.previewRows.filter(\.willCopy).map(\.filename)) == ["DSC_2411.JPG", "CLIP_0001.MP4"])
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.result.failedFiles == 0)
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["DSC_2411.JPG", "CLIP_0001.MP4"])
+        for file in receipt.files {
+            let path = try #require(file.finalDestinationPath)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(file.filename.utf8))
+        }
+    }
+
+    @Test("Sony thumbnails copy only when camera support files are included",
+          arguments: [false, true], [false, true])
+    func sonyThumbnailSupportFiles(optIn: Bool, selectsM4ROOT: Bool) async throws {
+        let video = "C0001.MP4"
+        let thumbnail = "C0001T01.JPG"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("PRIVATE/M4ROOT/CLIP/\(video)", date),
+            ("PRIVATE/M4ROOT/THMBNL/\(thumbnail)", date)
+        ])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        if selectsM4ROOT {
+            let root = URL(fileURLWithPath: model.cardPath).appendingPathComponent("PRIVATE/M4ROOT")
+            model.selectSourcePath(root.path)
+        }
+        try await fixture.scan()
+        #expect(model.importMediaSelection == .videosOnly)
+        #expect(model.previewSupportFileCount == 1)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [video])
+
+        if optIn {
+            model.includesCameraSupportFiles = true
+            #expect(model.previewRows.first { $0.filename == thumbnail }?.disposition == .supportFile)
+        }
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        let expected: Set<String> = optIn ? [video, thumbnail] : [video]
+        #expect(Set(copied.map(\.filename)) == expected)
+        #expect(receipt.result.failedFiles == 0)
+    }
+
+    @Test("Selecting either member of a RAW and JPEG pair applies to both copies", arguments: ["dng", "CR3"])
+    func copiesRawAndJPEGAsAPair(rawExtension: String) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let rawName = "Pair.\(rawExtension)"
+        let fixture = try SingleCardReviewFixture(files: [("Pair.jpg", date), (rawName, date)])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let jpeg = try #require(model.previewRows.first { $0.filename == "Pair.jpg" })
+        let raw = try #require(model.previewRows.first { $0.filename == rawName })
+        model.changeImportFileSelection([raw.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.changeImportFileSelection([jpeg.id], change: .include)
+        #expect(model.previewTotals.copyFiles == 2)
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Pair.jpg", rawName])
+    }
+
+    @Test("Date customization keeps RAW and JPEG together when their recorded dates differ")
+    func dateCustomizationKeepsPhotoPairIntact() async throws {
+        let rawDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let jpegDate = rawDate.addingTimeInterval(86_400)
+        let fixture = try SingleCardReviewFixture(
+            files: [("Pair.dng", rawDate), ("Other.jpg", rawDate), ("Pair.jpg", jpegDate)], folderGrouping: .byDay
+        )
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let other = try #require(model.previewRows.first { $0.filename == "Other.jpg" })
+        let jpeg = try #require(model.previewRows.first { $0.filename == "Pair.jpg" })
+        try #require(other.date != jpeg.date)
+        let otherSession = try #require(model.previewSessions.firstIndex { $0.date == other.date })
+        model.previewSessions[otherSession].includePhotos = false
+        #expect(Set(model.previewRows.filter(\.willCopy).map(\.filename)) == ["Pair.dng", "Pair.jpg"])
+
+        model.changeImportFileSelection([jpeg.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.changeImportFileSelection([jpeg.id], change: .include)
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        #expect(Set(copied.map(\.filename)) == ["Pair.dng", "Pair.jpg"])
+        #expect(Set(copied.compactMap(\.destinationDirectory)).count == 1)
+    }
+
+    @Test("Pair choices honor explicit JPEG re-import and preserve an existing destination copy", arguments: [false, true])
+    func reimportsOnlyMissingMemberAfterClearingPair(priorCopyMissing: Bool) async throws {
+        let jpeg = "Pair.jpg"
+        let raw = "Pair.dng"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [(jpeg, date)])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let firstCopyPath = try #require(model.currentImportReceipt?.files.first?.finalDestinationPath)
+        if priorCopyMissing {
+            try FileManager.default.removeItem(atPath: firstCopyPath)
+        }
+        let rawURL = URL(fileURLWithPath: model.cardPath).appendingPathComponent(raw)
+        try Data(raw.utf8).write(to: rawURL)
+        try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: rawURL.path)
+        try await fixture.scan()
+
+        let knownJPEG = try #require(model.previewRows.first { $0.filename == jpeg })
+        let newRAW = try #require(model.previewRows.first { $0.filename == raw })
+        try #require(knownJPEG.disposition == .known(.localLedger))
+        try #require(newRAW.willCopy)
+        model.changeImportFileSelection([newRAW.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.setReimportSelection([knownJPEG.id], requested: true)
+        try await fixture.waitForWork()
+
+        let jpegPlan = try #require(model.previewRows.first { $0.id == knownJPEG.id })
+        #expect(jpegPlan.reimportRequested)
+        #expect(model.previewRows.first { $0.id == newRAW.id }?.isExcludedByFileSelection == true)
+        if priorCopyMissing {
+            try #require(jpegPlan.willCopy, "Re-import must queue the missing JPEG even after the RAW was left out")
+        } else {
+            try #require(jpegPlan.disposition == .alreadyExists)
+            model.changeImportFileSelection([newRAW.id], change: .include)
+        }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename) == [priorCopyMissing ? jpeg : raw])
+        #expect(try Data(contentsOf: URL(fileURLWithPath: firstCopyPath)) == Data(jpeg.utf8))
+    }
+
+    @Test("Re-importing an Insta360 lens restores the whole recording after clearing it", arguments: [false, true])
+    func reimportsClearedInsta360Recording(priorCopyMissing: Bool) async throws {
+        let firstLens = "VID_20231114_221320_00_001.insv"
+        let secondLens = "VID_20231114_221320_10_001.insv"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [(firstLens, date)], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let firstCopyPath = try #require(model.currentImportReceipt?.files.first?.finalDestinationPath)
+        if priorCopyMissing {
+            try FileManager.default.removeItem(atPath: firstCopyPath)
+        }
+        let secondLensURL = URL(fileURLWithPath: model.cardPath).appendingPathComponent(secondLens)
+        try Data(secondLens.utf8).write(to: secondLensURL)
+        try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: secondLensURL.path)
+        try await fixture.scan()
+
+        let newLens = try #require(model.previewRows.first { $0.filename == secondLens })
+        try #require(newLens.willCopy)
+        model.changeImportFileSelection([newLens.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        let knownLens = try #require(model.previewRows.first { $0.filename == firstLens })
+        try #require(knownLens.canReimport)
+        model.setReimportSelection([knownLens.id], requested: true)
+        try await fixture.waitForWork()
+
+        let restored = try #require(model.previewRows.first { $0.id == knownLens.id })
+        #expect(restored.reimportRequested)
+        #expect(restored.disposition == (priorCopyMissing ? .copy : .alreadyExists))
+        let partner = try #require(model.previewRows.first { $0.id == newLens.id })
+        try #require(partner.willCopy)
+        #expect(!partner.reimportRequested)
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        let expectedFiles: Set<String> = priorCopyMissing ? [firstLens, secondLens] : [secondLens]
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == expectedFiles)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: firstCopyPath)) == Data(firstLens.utf8))
+    }
+
+    @Test("Date and file choices determine exactly which files are copied")
+    func copiesOnlyTheChosenFiles() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("KeepFirst.jpg", first), ("SkipFirst.jpg", first),
+            ("SkipMiddle.jpg", first.addingTimeInterval(300_000)),
+            ("Support.xml", first.addingTimeInterval(300_000)),
+            ("KeepLast.jpg", first.addingTimeInterval(600_000))
+        ])
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        #expect(model.previewTotals.copyFiles == 4)
+        let rows = model.previewRows
+        let days = Set(rows.map(\.date)).sorted()
+        try #require(days.count == 3)
+        let omit = try #require(rows.first { $0.filename == "SkipFirst.jpg" })
+
+        model.changeImportFileSelection(Set(rows.map(\.id)), change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        #expect(!model.canImportPlannedFiles)
+        #expect(model.previewRows.count(where: \.isExcludedByFileSelection) == 4)
+        for day in [days[0], days[2]] {
+            model.changeImportFileSelection(Set(rows.filter { $0.date == day }.map(\.id)), change: .include)
+        }
+        #expect(model.previewTotals.copyFiles == 3)
+        model.changeImportFileSelection([omit.id], change: .exclude)
+        #expect(model.previewSessions.map(\.date) == [days[0], days[2]])
+
+        model.applyCustomImportFileSelection(false)
+        #expect(model.previewTotals.copyFiles == 4)
+        #expect(model.previewSessions.map(\.date) == days)
+        model.applyCustomImportFileSelection(true)
+        #expect(model.previewSessions.map(\.date) == [days[0], days[2]])
+
+        model.folderGrouping = .byDay
+        model.folderGroupingDidChange()
+        let planned = model.previewRows.filter(\.willCopy)
+        #expect(Set(planned.map(\.filename)) == ["KeepFirst.jpg", "KeepLast.jpg"])
+        #expect(model.previewTotals.copyBytes == planned.reduce(0) { $0 + $1.size })
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.result.failedFiles == 0)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        #expect(Set(copied.map(\.filename)) == ["KeepFirst.jpg", "KeepLast.jpg"])
+        let skipped = ImportReceiptTotals(files: receipt.files).skippedBreakdown
+        #expect(skipped.leftOutBySelection == 2)
+        #expect(skipped.outsideImportPlan == 1)
+        #expect(skipped.total == 3)
+        for file in copied {
+            let path = try #require(file.finalDestinationPath)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(file.filename.utf8))
+        }
+        let diskFiles = FileManager.default.enumerator(atPath: fixture.destination.path)?
+            .compactMap { $0 as? String }.filter { $0.hasSuffix(".jpg") } ?? []
+        #expect(Set(diskFiles.map { URL(fileURLWithPath: $0).lastPathComponent }) == ["KeepFirst.jpg", "KeepLast.jpg"])
+    }
+
+    @Test("Clearing One Shoot choices leaves a destination match unchecked when the folder changes")
+    func clearingOneShootDoesNotQueueDestinationMatch() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("Existing.jpg", first), ("Unwanted.jpg", first.addingTimeInterval(300_000))
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let planned = try #require(model.previewRows.first { $0.filename == "Existing.jpg" })
+        let originalDestination = URL(fileURLWithPath: try #require(planned.destinationPath))
+        try FileManager.default.createDirectory(at: originalDestination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: planned.sourcePath), to: originalDestination)
+        try FileManager.default.setAttributes([.modificationDate: first], ofItemAtPath: originalDestination.path)
+        try await fixture.scan()
+
+        let existing = try #require(model.previewRows.first { $0.filename == "Existing.jpg" })
+        let unwanted = try #require(model.previewRows.first { $0.filename == "Unwanted.jpg" })
+        try #require(existing.disposition == .alreadyExists)
+        let choices = Set(model.previewRows.filter(\.canChooseForCopy).map(\.id))
+        try #require(choices.count == 1)
+        model.changeImportFileSelection(choices, change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        #expect(!model.canImportPlannedFiles)
+        let remembered = try #require(model.previewRows.first { $0.id == existing.id })
+        #expect(remembered.disposition == .alreadyExists)
+        #expect(remembered.isUncheckedForCopy)
+        #expect(model.previewSessions.isEmpty)
+
+        model.applyCustomImportFileSelection(false)
+        #expect(model.previewRows.contains { $0.filename == "Unwanted.jpg" && $0.willCopy })
+        model.applyCustomImportFileSelection(true)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.changeImportFileSelection([existing.id], change: .toggle)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Existing.jpg"])
+        model.changeImportFileSelection([unwanted.id], change: .toggle)
+        #expect(model.previewRows.first { $0.id == existing.id }?.disposition == .alreadyExists)
+        model.changeImportFileSelection([unwanted.id], change: .toggle)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Existing.jpg"])
+        #expect(FileManager.default.fileExists(atPath: originalDestination.path))
+    }
+
+    @Test("Clearing One Shoot leaves an already-present Insta360 recording out of the queue")
+    func clearingOneShootDoesNotQueueDestinationMatchForRecording() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let lenses = ["VID_20231114_221320_00_001.insv", "VID_20231114_221320_10_001.insv"]
+        let fixture = try SingleCardReviewFixture(files: lenses.map { ($0, first) } + [
+            ("Later.mp4", first.addingTimeInterval(300_000))
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        for row in model.previewRows where lenses.contains(row.filename) {
+            let target = URL(fileURLWithPath: try #require(row.destinationPath))
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: row.sourcePath), to: target)
+            try FileManager.default.setAttributes([.modificationDate: first], ofItemAtPath: target.path)
+        }
+        try await fixture.scan()
+
+        let recording = model.previewRows.filter { lenses.contains($0.filename) }
+        try #require(recording.count == 2 && recording.allSatisfy { $0.disposition == .alreadyExists })
+        let eligible = model.previewRows.filter(\.canChooseForCopy)
+        try #require(eligible.map(\.filename) == ["Later.mp4"])
+        model.changeImportFileSelection(Set(eligible.map(\.id)), change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        #expect(!model.canImportPlannedFiles)
+
+        model.changeImportFileSelection([recording[0].id], change: .toggle)
+        #expect(Set(model.previewRows.filter(\.willCopy).map(\.filename)) == Set(lenses))
     }
 
     @Test("Switching media types uses the selected files' dates for the One Shoot folder",
@@ -113,7 +589,10 @@ struct SingleCardReviewFixture {
     let model: AppModel
     let purchaseManager: PurchaseManager
 
-    init(files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder) throws {
+    init(
+        files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder,
+        observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
+    ) throws {
         let manager = FileManager.default
         root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let card = root.appendingPathComponent("Card", isDirectory: true)
@@ -122,12 +601,16 @@ struct SingleCardReviewFixture {
         suite = suiteName
         defaults = try #require(UserDefaults(suiteName: suiteName))
         purchaseManager = PurchaseManager(distribution: .direct, startsStoreTask: false)
-        model = AppModel(purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false)
+        model = AppModel(
+            purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false,
+            observeCopyProgress: observeCopyProgress
+        )
         do {
             try manager.createDirectory(at: card, withIntermediateDirectories: true)
             try manager.createDirectory(at: destination, withIntermediateDirectories: true)
             for (name, date) in files {
                 let url = card.appendingPathComponent(name)
+                try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(name.utf8).write(to: url)
                 try manager.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: url.path)
             }

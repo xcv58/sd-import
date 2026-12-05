@@ -42,6 +42,7 @@ public struct ReviewedFileIdentity: Sendable {
         of plans: [ImportFilePlan], files: [JobFileRecord], scanned: [String: Self]
     ) -> Bool {
         let ids = Set(plans.compactMap { plan -> Int64? in
+            guard !plan.isExcludedByFileSelection else { return nil }
             if plan.willCopy || plan.disposition == .alreadyExists { return plan.update?.id }
             if case .known = plan.disposition { return plan.update?.id }
             return nil

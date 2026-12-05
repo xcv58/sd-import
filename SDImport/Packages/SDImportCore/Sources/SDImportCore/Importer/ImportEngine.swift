@@ -15,6 +15,7 @@ public struct ImportEngine {
     private let portableReceiptsEnabled: Bool
     private let reviewedInsta360RescanMembers: Set<Int64>
     private let reviewedDestinations: ReviewedImportDestinations?
+    private let reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies?
     private let reviewedSourceFiles: [String: ReviewedFileIdentity]?
     private let preserveUntouchedScanOnCancellation: () -> Bool
 
@@ -29,6 +30,7 @@ public struct ImportEngine {
         portableReceiptsEnabled: Bool = false,
         reviewedInsta360RescanMembers: Set<Int64> = [],
         reviewedDestinations: ReviewedImportDestinations? = nil,
+        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil,
         reviewedSourceFiles: [String: ReviewedFileIdentity]? = nil,
         preserveUntouchedScanOnCancellation: @escaping () -> Bool = { false }
     ) {
@@ -42,6 +44,7 @@ public struct ImportEngine {
         self.portableReceiptsEnabled = portableReceiptsEnabled
         self.reviewedInsta360RescanMembers = reviewedInsta360RescanMembers
         self.reviewedDestinations = reviewedDestinations
+        self.reviewedExistingCopies = reviewedExistingCopies
         self.reviewedSourceFiles = reviewedSourceFiles
         self.preserveUntouchedScanOnCancellation = preserveUntouchedScanOnCancellation
     }
@@ -54,7 +57,7 @@ public struct ImportEngine {
 
     private func verifyReviewedHistorySkips(files: [JobFileRecord], sourcePath: String) throws {
         let excluded = files.filter {
-            isHistoryExcluded($0) && $0.error != "excluded_by_import_selection"
+            isHistoryExcluded($0) && $0.error.flatMap(ImportPlanExclusion.init(rawValue:)) == nil
         }
         guard !excluded.isEmpty else { return }
         guard excluded.allSatisfy({ validatedPortableIdentity(for: $0) != nil }) else {
@@ -117,10 +120,24 @@ public struct ImportEngine {
         shouldCancel: () -> Bool = { false }
     ) throws -> ImportResult {
         guard let result = try jobRepository.withImportLock(jobID: jobID, {
-            try importFilesWhileLocked(
-                jobID: jobID, requiresReviewedDestinations: requiresReviewedDestinations,
-                prepare: prepare, onProgress: onProgress, shouldCancel: shouldCancel
-            )
+            do {
+                return try importFilesWhileLocked(
+                    jobID: jobID, requiresReviewedDestinations: requiresReviewedDestinations,
+                    prepare: prepare, onProgress: onProgress, shouldCancel: shouldCancel
+                )
+            } catch {
+                let changedPaths = reviewedExistingCopies?.changedPaths
+                    ?? reviewedDestinations?.existingCopies.changedPaths ?? []
+                if !changedPaths.isEmpty, let job = try? jobRepository.fetchJob(id: jobID) {
+                    // Keep the original stop reason while withdrawing lost destination matches.
+                    try? jobRepository.refreshImportTotals(
+                        jobID: jobID, finalStatus: job.status, completedAt: job.completedAt,
+                        needsDestinationReview: true, invalidatingDestinationMatchesAt: changedPaths
+                    )
+                    try? reportWriter.rewriteReports(jobID: jobID, jobRepository: jobRepository)
+                }
+                throw error
+            }
         }) else {
             throw SDImportError.invalidArgument(L10n.tr("Finish the current scan or import first"))
         }
@@ -300,14 +317,20 @@ public struct ImportEngine {
             }
         }
 
-        func stopForPlanChange(_ reason: SDImportError = .reviewedDestinationChanged) throws -> Never {
+        func stopForPlanChange(
+            _ reason: SDImportError = .reviewedDestinationChanged, invalidatingMatchesAt paths: Set<String> = []
+        ) throws -> Never {
             let processedAnyFiles = !completedStatusBySourcePath.isEmpty
             try jobRepository.refreshImportTotals(
                 jobID: jobID,
                 finalStatus: processedAnyFiles ? .importedWithErrors : job.status,
                 completedAt: processedAnyFiles ? Date() : job.completedAt,
-                needsDestinationReview: true
+                needsDestinationReview: true,
+                invalidatingDestinationMatchesAt: paths
             )
+            if !paths.isEmpty {
+                try? reportWriter.rewriteReports(jobID: jobID, jobRepository: jobRepository)
+            }
             throw reason
         }
 
@@ -318,13 +341,16 @@ public struct ImportEngine {
         }
 
         func verifyReviewedDestinationSkips() throws {
+            var changedPaths: Set<String> = []
             for file in allFilesAtStart where file.decision == .known && file.knownSource == .destination {
                 guard let path = file.plannedDestinationPath else { continue }
                 if reviewedDestinations != nil, validatedPortableIdentity(for: file) == nil {
                     try stopForPlanChange(.reviewedSourceChanged)
                 }
-                if reviewedDestinations?.matchesSkippedFile(at: path) == false {
-                    try stopForPlanChange()
+                if reviewedDestinations?.matchesSkippedFile(at: path) == false
+                    || reviewedExistingCopies?.matches(at: path) == false {
+                    changedPaths.insert(path)
+                    continue
                 }
                 let candidate = URL(fileURLWithPath: path, isDirectory: false)
                 if isReviewedInsta360RescanMember(file) {
@@ -343,8 +369,12 @@ public struct ImportEngine {
                     allowsRename: false,
                     rejectMatch: jobRepository.isUnverifiedDestination
                 ) else {
-                    try stopForPlanChange()
+                    changedPaths.insert(path)
+                    continue
                 }
+            }
+            if !changedPaths.isEmpty {
+                try stopForPlanChange(invalidatingMatchesAt: changedPaths)
             }
         }
         if requiresReviewedDestinations { try verifyReviewedDestinationSkips() }
@@ -846,8 +876,10 @@ public struct ImportEngine {
             emit(status: "copying")
         }
 
-        if reviewedDestinations != nil, failedFiles == 0 {
+        if reviewedExistingCopies != nil || reviewedDestinations != nil {
             try verifyReviewedDestinationSkips()
+        }
+        if reviewedDestinations != nil, failedFiles == 0 {
             do {
                 try verifyReviewedHistorySkips(files: allFilesAtStart, sourcePath: job.mountPath)
             } catch let error as SDImportError {

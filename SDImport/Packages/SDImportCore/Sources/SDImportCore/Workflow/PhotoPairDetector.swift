@@ -26,17 +26,14 @@ public struct PhotoPairGroup: Identifiable, Equatable, Sendable {
     public var isPair: Bool {
         !rawFiles.isEmpty && !jpegFiles.isEmpty
     }
+
+    public var reviewDate: String? {
+        isPair ? jpegFiles.first.map(ImportPlanBuilder.sessionDate(for:)) : nil
+    }
 }
 
 public struct PhotoPairDetector: Sendable {
-    private let rawExtensions: Set<String> = [
-        ".arw",
-        ".cr2",
-        ".dng",
-        ".nef",
-        ".raf",
-        ".raw"
-    ]
+    private let rawExtensions = MediaClassifier.rawPhotoExtensions
     private let jpegExtensions: Set<String> = [
         ".jpg",
         ".jpeg"
@@ -94,6 +91,19 @@ public struct PhotoPairDetector: Sendable {
             )
         }
         .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
+    public func reviewDates(files: [JobFileRecord]) -> [String: String] {
+        var dates: [String: String] = [:]
+        for sourceFiles in Dictionary(grouping: files, by: \.jobID).values {
+            for group in groups(files: sourceFiles) {
+                guard let date = group.reviewDate else { continue }
+                for file in group.rawFiles + group.jpegFiles {
+                    dates[file.sourcePath] = date
+                }
+            }
+        }
+        return dates
     }
 
     private func pairKey(for file: JobFileRecord) -> String {

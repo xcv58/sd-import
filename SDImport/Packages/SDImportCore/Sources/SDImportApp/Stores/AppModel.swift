@@ -27,6 +27,16 @@ struct ScanBothSession {
         var sharedBuilder: ImportPlanBuilder?
     }
 
+    struct NoCopyReceipt: Sendable {
+        let files: [JobFileRecord]
+        let plans: [ImportFilePlan]
+
+        func skippedBreakdown(invalidatingMatchesAt paths: Set<String> = []) -> ImportSkippedBreakdown {
+            ImportReceiptTotals.forReviewedPlan(files: files, plans: plans, invalidatingDestinationMatchesAt: paths)
+                .skippedBreakdown
+        }
+    }
+
     struct Entry: Identifiable {
         enum State {
             case waiting
@@ -50,9 +60,12 @@ struct ScanBothSession {
         var reviewNeedsAttention = false
         var confirmation: Confirmation?
         var result: ImportResult?
+        var skippedBreakdown: ImportSkippedBreakdown?
+        var verifiedDestinationCopies: ReviewedImportDestinations.ExistingCopies?
+        var noCopyReceipt: NoCopyReceipt?
         fileprivate var renderCopyInterruption: (() -> String)?
         var copyInterruption: String? { renderCopyInterruption?() }
-        var hasCopyReceipt: Bool { result != nil || renderCopyInterruption != nil }
+        var hasCopyReceipt: Bool { result != nil || renderCopyInterruption != nil || (skippedBreakdown?.total ?? 0) > 0 }
 
         var summary: ScanSummary? {
             if case .complete(let summary, _, _) = state { return summary }
@@ -242,15 +255,42 @@ struct ScanBothSession {
         entries[index].confirmation = nil
     }
 
-    mutating func recordImport(_ result: ImportResult) {
+    mutating func recordImport(
+        _ result: ImportResult, skippedBreakdown: ImportSkippedBreakdown? = nil,
+        verifiedDestinationCopies: ReviewedImportDestinations.ExistingCopies? = nil
+    ) {
         guard let index = entries.firstIndex(where: { $0.jobID == result.jobID }) else { return }
         entries[index].result = result
+        entries[index].skippedBreakdown = skippedBreakdown
         entries[index].renderCopyInterruption = nil
         if result.failedFiles == 0 {
             entries[index].disposition = .imported
+            entries[index].verifiedDestinationCopies = verifiedDestinationCopies
             entries[index].draft = nil
             entries[index].reviewNeedsAttention = false
         }
+    }
+
+    mutating func resolveWithoutCopying(
+        _ id: UUID, verifiedDestinationCopies: ReviewedImportDestinations.ExistingCopies,
+        receipt: NoCopyReceipt
+    ) {
+        guard let index = entries.firstIndex(where: { $0.id == id && $0.canSkip }) else { return }
+        skipEntry(id)
+        entries[index].verifiedDestinationCopies = verifiedDestinationCopies
+        entries[index].noCopyReceipt = receipt
+        entries[index].skippedBreakdown = receipt.skippedBreakdown()
+    }
+
+    mutating func invalidateVerifiedCopies(
+        for jobID: String, remainingSkips: ImportSkippedBreakdown?, message: @escaping () -> String
+    ) {
+        guard let index = entries.firstIndex(where: { $0.jobID == jobID }) else { return }
+        entries[index].disposition = .pending
+        entries[index].verifiedDestinationCopies = nil
+        entries[index].noCopyReceipt = nil
+        entries[index].skippedBreakdown = remainingSkips.flatMap { $0.total == 0 ? nil : $0 }
+        entries[index].renderCopyInterruption = message
     }
 
     mutating func recordInterruptedImport(
@@ -262,6 +302,7 @@ struct ScanBothSession {
         }
         if let files {
             let totals = ImportReceiptTotals(files: files)
+            entries[index].skippedBreakdown = totals.skippedBreakdown
             entries[index].result = ImportResult(
                 jobID: jobID, importedFiles: totals.copiedFiles, skippedFiles: totals.skippedFiles,
                 failedFiles: totals.failedFiles, progressPath: nil
@@ -397,6 +438,18 @@ enum ImportPreviewGroupKind: Hashable {
     case insta360Clip
 }
 
+enum ImportFileSelectionChange {
+    case include, exclude, toggle
+
+    func includesFiles(hasUncheckedFiles: Bool) -> Bool {
+        switch self {
+        case .include: true
+        case .exclude: false
+        case .toggle: hasUncheckedFiles
+        }
+    }
+}
+
 struct ImportPreviewRow: Identifiable, Hashable {
     let id: Int64
     let filename: String
@@ -412,6 +465,40 @@ struct ImportPreviewRow: Identifiable, Hashable {
     let willCopy: Bool
     let size: Int64
     let reimportRequested: Bool
+    var isExcludedByFileSelection: Bool = false
+    var isIncludedByFileSelection: Bool = false
+    var isDeferredByDestinationMatch: Bool = false
+    var photoPairDate: String?
+
+    var isUncheckedForCopy: Bool { isExcludedByFileSelection || isDeferredByDestinationMatch }
+    var hasMissingDeferredDestinationMatch: Bool { isDeferredByDestinationMatch && disposition == .excluded }
+
+    var canChooseForCopy: Bool {
+        if willCopy { return true }
+        switch disposition {
+        case .excluded: return isUncheckedForCopy
+        case .alreadyExists: return isIncludedByFileSelection || isDeferredByDestinationMatch
+        case .filenameConflict, .noDestination: return true
+        case .notReady: return mediaKind != .unsupported || visualGroupKind == .insta360Clip
+        default: return false
+        }
+    }
+
+    var copyUnitKey: String {
+        if visualGroupKind == .insta360Clip, let visualGroupID {
+            return "insta360:\(visualGroupID)"
+        }
+        return "file:\(id)"
+    }
+
+    var copySelectionGroupKey: String? {
+        guard let visualGroupID else { return nil }
+        switch visualGroupKind {
+        case .rawJPEG: return "rawJPEG:\(visualGroupID)"
+        case .insta360Clip: return copyUnitKey
+        default: return nil
+        }
+    }
 
     var canReimport: Bool {
         if case .known(let source) = disposition { return source != .destination }
@@ -702,6 +789,7 @@ final class AppModel: ObservableObject {
         }
     }
     private var hiddenPreviewSessions: [String: ImportPreviewSession] = [:]
+    private var importFileSelection = ImportFileSelectionDraft()
     private(set) var previewSupportFileCount = 0
     var includesCameraSupportFiles: Bool {
         get {
@@ -729,6 +817,7 @@ final class AppModel: ObservableObject {
         didSet {
             if currentSummary?.jobID != oldValue?.jobID {
                 hiddenPreviewSessions = [:]
+                importFileSelection = .init()
             }
         }
     }
@@ -1024,7 +1113,10 @@ final class AppModel: ObservableObject {
     private var scanBothReviewHistory: [Int64: ImportHistoryMatch] = [:]
     private var currentPreviewFiles: [JobFileRecord] = [] {
         didSet {
-            previewSupportFileCount = currentPreviewFiles.count(where: MediaFileHeuristics.isOptionalVideoSupportFile)
+            let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: currentPreviewFiles)
+            previewSupportFileCount = currentPreviewFiles.count {
+                MediaFileHeuristics.isOptionalVideoSupportFile($0, videoPreviewJPEGPaths: videoPreviewJPEGPaths)
+            }
             rebuildPreviewPlanCache()
         }
     }
@@ -1699,7 +1791,8 @@ final class AppModel: ObservableObject {
             destinationLayout: destinationLayout,
             folderGrouping: folderGrouping,
             sessions: previewSessions,
-            hiddenSessions: hiddenPreviewSessions
+            hiddenSessions: hiddenPreviewSessions,
+            fileSelection: importFileSelection
         )
     }
 
@@ -1868,7 +1961,7 @@ final class AppModel: ObservableObject {
     }
 
     var previewAttentionCount: Int {
-        Dictionary(grouping: previewRows, by: previewUnitKey(for:))
+        Dictionary(grouping: previewRows, by: \.copyUnitKey)
             .values
             .filter { rows in
                 rows.contains { $0.disposition.attention >= .attention }
@@ -2350,7 +2443,9 @@ final class AppModel: ObservableObject {
             volumeName: currentSummary.volumeName,
             insta360Recovery: insta360RescanRecovery,
             useOriginalInsta360Folders: useOriginalInsta360Folders,
-            hiddenSessions: hiddenSessions ?? hiddenPreviewSessions
+            hiddenSessions: hiddenSessions ?? hiddenPreviewSessions,
+            excludedFileIDs: importFileSelection.activeExcludedFileIDs,
+            rememberedDestinationMatches: importFileSelection.activeDestinationMatches
         )
         let plans = builder.plans(files: files, refreshedHistory: isReviewingScanBothVolume ? scanBothReviewHistory : [:])
         return (builder, plans)
@@ -2375,14 +2470,19 @@ final class AppModel: ObservableObject {
 
     private func makePreviewRows(
         files: [JobFileRecord],
-        plans: [ImportFilePlan]
+        plans: [ImportFilePlan],
+        fileSelection: ImportFileSelectionDraft? = nil
     ) -> [ImportPreviewRow] {
+        let includedFileIDs = (fileSelection ?? importFileSelection).activeIncludedFileIDs
         var visualGroups: [Int64: (id: String, kind: ImportPreviewGroupKind)] = [:]
+        var photoPairDatesByID: [Int64: String] = [:]
         var canonicalInsta360DateByID: [Int64: String] = [:]
         for group in PhotoPairDetector().groups(files: files) where group.isPair {
+            let date = group.reviewDate
             for file in group.rawFiles + group.jpegFiles {
                 if let id = file.id {
                     visualGroups[id] = (group.id, .rawJPEG)
+                    photoPairDatesByID[id] = date
                 }
             }
         }
@@ -2423,7 +2523,11 @@ final class AppModel: ObservableObject {
                 visualGroupKind: visualGroups[id]?.kind,
                 willCopy: plan.willCopy,
                 size: file.size,
-                reimportRequested: file.reimportRequested == true
+                reimportRequested: file.reimportRequested == true,
+                isExcludedByFileSelection: plan.isExcludedByFileSelection,
+                isIncludedByFileSelection: includedFileIDs.contains(id),
+                isDeferredByDestinationMatch: plan.isDeferredByDestinationMatch,
+                photoPairDate: photoPairDatesByID[id]
             )
         }
     }
@@ -2450,7 +2554,7 @@ final class AppModel: ObservableObject {
     }
 
     private func buildPreviewTotals(rows: [ImportPreviewRow]) -> ImportPreviewTotals {
-        let units = Dictionary(grouping: rows, by: previewUnitKey(for:))
+        let units = Dictionary(grouping: rows, by: \.copyUnitKey)
         return ImportPreviewTotals(
             copyFiles: units.values.filter { $0.contains(where: \.willCopy) }.count,
             skippedFiles: units.values.filter { !$0.contains(where: \.willCopy) }.count,
@@ -2458,13 +2562,6 @@ final class AppModel: ObservableObject {
                 row.willCopy ? total + row.size : total
             }
         )
-    }
-
-    private func previewUnitKey(for row: ImportPreviewRow) -> String {
-        if row.visualGroupKind == .insta360Clip, let groupID = row.visualGroupID {
-            return "insta360:\(groupID)"
-        }
-        return "file:\(row.id)"
     }
 
     private func buildPreviewDestinationDirectories(
@@ -2483,7 +2580,7 @@ final class AppModel: ObservableObject {
                     path: path,
                     root: rootAndRelativePath.root,
                     relativePath: rootAndRelativePath.relativePath,
-                    fileCount: Set(rows.map(previewUnitKey(for:))).count,
+                    fileCount: Set(rows.map(\.copyUnitKey)).count,
                     byteCount: rows.reduce(Int64(0)) { $0 + $1.size }
                 )
             }
@@ -2662,7 +2759,14 @@ final class AppModel: ObservableObject {
             return
         }
 
-        startImport(jobID: jobID, databaseURL: databaseURL, builder: plan.builder, approvedPlans: plan.files)
+        guard let existingCopies = ReviewedImportDestinations.ExistingCopies(plans: plan.files) else {
+            showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+            return
+        }
+        startImport(
+            jobID: jobID, databaseURL: databaseURL, builder: plan.builder, approvedPlans: plan.files,
+            reviewedExistingCopies: existingCopies
+        )
     }
 
     private func validatedImportPlan(
@@ -2708,6 +2812,7 @@ final class AppModel: ObservableObject {
         if refreshedPlan == nil {
             updatePreviewPlanCache(rows: makePreviewRows(files: currentPreviewFiles, plans: plans))
         }
+        if restoreMissingDestinationMatches(in: previewRows) { return nil }
         let planChanged = previewRows != reviewedRows
             || confirmation.map { $0.plans != plans || !$0.destinations.matches() } == true
         guard !planChanged else {
@@ -2737,6 +2842,116 @@ final class AppModel: ObservableObject {
         return plan
     }
 
+    private var usesSharedFileSelection: Bool {
+        scanBothSession?.sharedReview != nil && !isReviewingScanBothVolume
+    }
+
+    private var currentFileSelection: ImportFileSelectionDraft {
+        if usesSharedFileSelection, let review = scanBothSession?.sharedReview {
+            return review.fileSelection
+        }
+        return importFileSelection
+    }
+
+    var hasCustomImportFileSelection: Bool {
+        !currentFileSelection.activeExcludedFileIDs.isEmpty || !currentFileSelection.activeDestinationMatches.isEmpty
+    }
+
+    var canEditImportFileSelection: Bool {
+        guard !isWorking, !isEjectingSource, !isScanBothPlanLocked, importUIPhase == .review else { return false }
+        if usesSharedFileSelection, scanBothSession?.hasStartedImports == true { return false }
+        if let currentSummary { return !needsRescan(currentSummary.jobID) }
+        return scanBothSession?.sharedReview != nil && scanBothSession?.destinationRoot?.matches() == true
+    }
+
+    func canReviewFiles(on entry: ScanBothSession.Entry, in session: ScanBothSession) -> Bool {
+        entry.awaitsImport && !session.isDisconnected(entry) && entry.jobID.map { !needsRescan($0) } == true
+    }
+
+    func changeImportFileSelection(_ fileIDs: Set<Int64>, change: ImportFileSelectionChange) {
+        guard canEditImportFileSelection else { return }
+        let rowsBySource: [[ImportPreviewRow]]
+        if usesSharedFileSelection, let session = scanBothSession, let review = session.sharedReview {
+            rowsBySource = session.entries.filter { canReviewFiles(on: $0, in: session) }
+                .compactMap { review.volumes[$0.id]?.rows }
+        } else {
+            rowsBySource = [previewRows]
+        }
+
+        let ids = rowsBySource.reduce(into: Set<Int64>()) { ids, rows in
+            ids.formUnion(Self.copySelectionIDs(fileIDs, in: rows))
+        }
+        guard !ids.isEmpty else { return }
+        var selection = currentFileSelection
+        let requestedIDs = fileIDs.intersection(ids)
+        let rememberedMatches = selection.activeDestinationMatches
+        let hasUncheckedFiles = !selection.activeExcludedFileIDs.isDisjoint(with: requestedIDs)
+            || requestedIDs.contains { rememberedMatches[$0] != nil }
+        for rows in rowsBySource {
+            Self.rememberCopySelectionDefaults(in: rows, selection: &selection)
+        }
+        selection.appliesCustomSelection = true
+        selection.setIncluded(change.includesFiles(hasUncheckedFiles: hasUncheckedFiles), fileIDs: ids)
+        updateImportFileSelection(selection)
+    }
+
+    private static func rememberCopySelectionDefaults(
+        in rows: [ImportPreviewRow], selection: inout ImportFileSelectionDraft
+    ) {
+        let activeChoices = rows.filter { $0.canChooseForCopy && !$0.isUncheckedForCopy }
+        let selectedGroups = Set(activeChoices.compactMap(\.copySelectionGroupKey))
+        var included = Set(activeChoices.map(\.id))
+        var destinationMatches: [Int64: String] = [:]
+        // A destination match supplies the default only while the user has no stored choice.
+        for row in rows where row.disposition == .alreadyExists && !row.isDeferredByDestinationMatch {
+            if row.reimportRequested || row.copySelectionGroupKey.map(selectedGroups.contains) == true {
+                included.insert(row.id)
+            } else {
+                destinationMatches[row.id] = row.destinationPath
+            }
+        }
+        selection.rememberDefaults(included: included, destinationMatches: destinationMatches)
+    }
+
+    func applyCustomImportFileSelection(_ applies: Bool) {
+        guard canEditImportFileSelection else { return }
+        var selection = currentFileSelection
+        selection.appliesCustomSelection = applies || !selection.hasCustomChoices
+        updateImportFileSelection(selection)
+    }
+
+    private static func copySelectionIDs(_ requested: Set<Int64>, in rows: [ImportPreviewRow]) -> Set<Int64> {
+        let selected = rows.filter { requested.contains($0.id) && $0.canChooseForCopy }
+        let groups = Set(selected.compactMap(\.copySelectionGroupKey))
+        var ids = Set(selected.map(\.id))
+        for row in rows where row.canChooseForCopy || row.disposition == .alreadyExists || row.visualGroupKind == .insta360Clip {
+            if let group = row.copySelectionGroupKey, groups.contains(group) { ids.insert(row.id) }
+        }
+        return ids
+    }
+
+    private func updateImportFileSelection(_ selection: ImportFileSelectionDraft) {
+        guard selection != currentFileSelection else { return }
+        if usesSharedFileSelection {
+            updateSharedScanBothReview(\.fileSelection, to: selection)
+        } else {
+            importFileSelection = selection
+            folderAccessFeedback = nil
+            rebuildPreviewSessions(files: currentPreviewFiles, defaultLabel: location)
+        }
+    }
+
+    private func restoreMissingDestinationMatches(in rows: [ImportPreviewRow]) -> Bool {
+        if usesSharedFileSelection, scanBothSession?.hasStartedImports == true { return false }
+        let missingIDs = Set(rows.lazy.filter(\.hasMissingDeferredDestinationMatch).map(\.id))
+        guard !missingIDs.isEmpty else { return false }
+        var selection = currentFileSelection
+        selection.setIncluded(true, fileIDs: missingIDs)
+        updateImportFileSelection(selection)
+        showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+        return true
+    }
+
     func setReimportSelection(_ fileIDs: Set<Int64>, requested: Bool, volumeID: UUID? = nil) {
         guard !isWorking, !isEjectingSource, !isScanBothPlanLocked, importUIPhase == .review,
               let databaseURL else { return }
@@ -2759,13 +2974,21 @@ final class AppModel: ObservableObject {
         let recordings = Set(rows.compactMap { row in
             fileIDs.contains(row.id) && row.visualGroupKind == .insta360Clip ? row.visualGroupID : nil
         })
-        let selectedIDs = Set(rows.compactMap { row -> Int64? in
-            guard requested ? row.canReimport : row.canSkipReimport else { return nil }
+        let selectedRows = rows.filter { row in
+            guard requested ? row.canReimport : row.canSkipReimport else { return false }
             let selectedRecording = row.visualGroupKind == .insta360Clip
                 && row.visualGroupID.map(recordings.contains) == true
-            return fileIDs.contains(row.id) || selectedRecording ? row.id : nil
+            return fileIDs.contains(row.id) || selectedRecording
+        }
+        guard !selectedRows.isEmpty else { return }
+        let selectedIDs = Set(selectedRows.map(\.id))
+        let selectedRecordings = Set(selectedRows.compactMap { row in
+            row.visualGroupKind == .insta360Clip ? row.visualGroupID : nil
         })
-        guard !selectedIDs.isEmpty else { return }
+        // Restore copy selection for every lens while limiting history overrides to eligible rows.
+        let reselectedCopyIDs = selectedIDs.union(rows.lazy.filter { row in
+            row.visualGroupKind == .insta360Clip && row.visualGroupID.map(selectedRecordings.contains) == true
+        }.map(\.id))
 
         let cancellation = ReimportSelectionCancellation()
         reimportSelectionCancellation = cancellation
@@ -2789,11 +3012,15 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     if volumeID != nil {
+                        if requested {
+                            self.scanBothSession?.sharedReview?.fileSelection.setIncluded(true, fileIDs: reselectedCopyIDs)
+                        }
                         self.loadSharedScanBothReview()
                         if self.selectedJobID == jobID { self.selectedJobFiles = files }
                         self.finishImportAttempt(attemptID, event: .endAuxiliaryOperation)
                         return
                     }
+                    if requested { self.importFileSelection.setIncluded(true, fileIDs: reselectedCopyIDs) }
                     self.refreshScanBothReviewHistory(files: files)
                     self.currentPreviewFiles = files
                     if self.selectedJobID == jobID {
@@ -2831,12 +3058,17 @@ final class AppModel: ObservableObject {
         databaseURL: URL,
         builder: ImportPlanBuilder,
         approvedPlans: [ImportFilePlan],
-        reviewedDestinations: ReviewedImportDestinations? = nil
+        reviewedDestinations: ReviewedImportDestinations? = nil,
+        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil
     ) {
         let scanBothEntry = scanBothSession?.entry(for: jobID)
         let isScanBothImport = scanBothEntry != nil
         let reviewedSourceFiles = scanBothEntry?.reviewedSourceFiles
         let startedApproval = scanBothEntry?.confirmation
+        let previouslyVerifiedCopies = scanBothSession?.entries.compactMap { entry -> EarlierDestinationApproval? in
+            guard let jobID = entry.jobID, let copies = entry.verifiedDestinationCopies else { return nil }
+            return EarlierDestinationApproval(jobID: jobID, copies: copies, noCopyReceipt: entry.noCopyReceipt)
+        } ?? []
         let expectedSource = scanBothEntry?.volume
             ?? singleScanMount.flatMap { $0.jobID == jobID ? $0.volume : nil }
         let currentSource = expectedSource.flatMap { volume in
@@ -2889,7 +3121,7 @@ final class AppModel: ObservableObject {
                 }
                 if Task.isCancelled { throw SDImportError.cancelled }
                 let repositories = try Self.makeRepositories(databaseURL: databaseURL)
-                let result = try {
+                let outcome = Result {
                     let sourceDirectory: CopySourceDirectory?
                     if expectedSource != nil, let reviewedSourcePath {
                         sourceDirectory = try CopySourceDirectory(at: URL(fileURLWithPath: reviewedSourcePath, isDirectory: true))
@@ -2908,6 +3140,7 @@ final class AppModel: ObservableObject {
                         portableReceiptsEnabled: portableImportReceiptsEnabled,
                         reviewedInsta360RescanMembers: reviewedInsta360RescanMembers,
                         reviewedDestinations: reviewedDestinations,
+                        reviewedExistingCopies: reviewedExistingCopies,
                         reviewedSourceFiles: reviewedSourceFiles,
                         preserveUntouchedScanOnCancellation: {
                             guard isScanBothImport, let expectedSource else { return false }
@@ -2965,10 +3198,21 @@ final class AppModel: ObservableObject {
                             Task.isCancelled
                         }
                     )
-                }()
+                }
+                let invalidations = Self.recheckEarlierDestinationMatches(
+                    previouslyVerifiedCopies, repository: repositories.jobRepository
+                )
+                if case .failure = outcome, !invalidations.isEmpty {
+                    await MainActor.run {
+                        guard self.importAttempt?.accepts(attemptID) == true else { return }
+                        self.invalidateScanBothDestinationMatches(invalidations)
+                    }
+                }
+                let result = try outcome.get()
                 let finalDestinations = SourceEjectionPolicy().resolvedDestinationVolumePaths(plans: approvedPlans)
                 let jobs = try repositories.jobRepository.listImportHistoryJobs(limit: 100)
                 let files = try repositories.jobRepository.fetchJobFiles(jobID: jobID)
+                let skippedBreakdown = isScanBothImport ? ImportReceiptTotals(files: files).skippedBreakdown : nil
 
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
@@ -2978,7 +3222,10 @@ final class AppModel: ObservableObject {
                     )
                     self.importProgress = nil
                     self.jobs = jobs
-                    self.scanBothSession?.recordImport(result)
+                    self.scanBothSession?.recordImport(
+                        result, skippedBreakdown: skippedBreakdown,
+                        verifiedDestinationCopies: reviewedDestinations?.existingCopies
+                    )
                     if result.failedFiles > 0 || (!isScanBothImport && self.activeCopySources?.disconnectedVolume != nil) {
                         self.jobsRequiringRescan.insert(jobID)
                     } else {
@@ -3000,6 +3247,13 @@ final class AppModel: ObservableObject {
                         }
                     } else {
                         self.statusMessage = L10n.tr("Import finished")
+                    }
+                    if !invalidations.isEmpty {
+                        self.invalidateScanBothDestinationMatches(invalidations)
+                        self.finishImportAttempt(attemptID, event: .recover(hasScannedJob: true))
+                        self.returnToScanBothResults()
+                        self.showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+                        return
                     }
                     let finishedSuccessfully = result.failedFiles == 0
                         && self.importAttempt?.cancellationRequested == false
@@ -3143,6 +3397,54 @@ final class AppModel: ObservableObject {
                     )
                 }
                 importLogger.error("Import failed errorType=\(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
+    }
+
+    private struct EarlierDestinationApproval: Sendable {
+        let jobID: String
+        let copies: ReviewedImportDestinations.ExistingCopies
+        let noCopyReceipt: ScanBothSession.NoCopyReceipt?
+    }
+
+    private nonisolated static func recheckEarlierDestinationMatches(
+        _ approvals: [EarlierDestinationApproval], repository: JobRepository
+    ) -> [(jobID: String, remainingSkips: ImportSkippedBreakdown?)] {
+        approvals.compactMap { approval in
+            let jobID = approval.jobID
+            let changedPaths = approval.copies.changedPaths
+            guard !changedPaths.isEmpty else { return nil }
+            if let receipt = approval.noCopyReceipt {
+                return (jobID, receipt.skippedBreakdown(invalidatingMatchesAt: changedPaths))
+            }
+            do {
+                let remainingSkips = try repository.withImportLock(jobID: jobID) {
+                    guard let job = try repository.fetchJob(id: jobID), job.status == .imported else {
+                        throw SDImportError.reviewedDestinationChanged
+                    }
+                    try repository.refreshImportTotals(
+                        jobID: jobID, finalStatus: .importedWithErrors, completedAt: job.completedAt,
+                        needsDestinationReview: true, invalidatingDestinationMatchesAt: changedPaths
+                    )
+                    try? ReportWriter().rewriteReports(jobID: jobID, jobRepository: repository)
+                    return try ImportReceiptTotals(files: repository.fetchJobFiles(jobID: jobID)).skippedBreakdown
+                }
+                if remainingSkips == nil {
+                    importLogger.error("Earlier import is locked while withdrawing verified destination matches")
+                }
+                return (jobID, remainingSkips)
+            } catch {
+                importLogger.error("Could not withdraw earlier verified destination matches from History")
+            }
+            return (jobID, nil)
+        }
+    }
+
+    private func invalidateScanBothDestinationMatches(_ invalidations: [(jobID: String, remainingSkips: ImportSkippedBreakdown?)]) {
+        for (jobID, remainingSkips) in invalidations {
+            jobsRequiringRescan.insert(jobID)
+            scanBothSession?.invalidateVerifiedCopies(for: jobID, remainingSkips: remainingSkips) {
+                Self.errorMessage(for: SDImportError.reviewedDestinationChanged)
             }
         }
     }
@@ -3664,7 +3966,8 @@ final class AppModel: ObservableObject {
             organizationPreset: review.destinationLayout.organizationPreset, folderGrouping: review.folderGrouping,
             roots: DestinationRoots(photosURL: root.resolvedURL, videosURL: root.resolvedURL),
             fallbackLocation: Self.defaultSessionLabel(for: review.shootName), volumeName: summary.volumeName,
-            hiddenSessions: review.hiddenSessions
+            hiddenSessions: review.hiddenSessions, excludedFileIDs: review.fileSelection.activeExcludedFileIDs,
+            rememberedDestinationMatches: review.fileSelection.activeDestinationMatches
         )
     }
 
@@ -3678,18 +3981,20 @@ final class AppModel: ObservableObject {
                 return ImportFilePlan(update: nil, willCopy: false, disposition: disposition, destinationPath: nil)
             }
             return ScanBothReview.VolumePlan(
-                rows: makePreviewRows(files: source.files, plans: plans), totals: .empty, destinations: [], confirmation: nil
+                rows: makePreviewRows(files: source.files, plans: plans, fileSelection: review.fileSelection),
+                totals: .empty, destinations: [], confirmation: nil
             )
         }
         let draft = ImportDraft(
             sourcePath: summary.mountPath, photosPath: root.url.path, videosPath: root.url.path,
             shootName: review.shootName, workflowProfile: review.mediaSelection == .videosOnly ? .footageBackup : .mixedShootSession,
             mediaSelection: review.mediaSelection, destinationLayout: review.destinationLayout,
-            folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions
+            folderGrouping: review.folderGrouping, sessions: review.sessions, hiddenSessions: review.hiddenSessions,
+            fileSelection: review.fileSelection
         )
         let builder = sharedScanBothPlanBuilder(review: review, root: root, summary: summary)
         let plans = builder.plans(files: source.files, refreshedHistory: source.history)
-        let rows = makePreviewRows(files: source.files, plans: plans)
+        let rows = makePreviewRows(files: source.files, plans: plans, fileSelection: review.fileSelection)
         let totals = buildPreviewTotals(rows: rows)
         let destinations = buildPreviewDestinationDirectories(rows: rows, sharedRoot: root.resolvedURL)
         let confirmation = ReviewedImportDestinations(plans: plans, root: root).map {
@@ -3765,11 +4070,15 @@ final class AppModel: ObservableObject {
         }
         guard let refreshed = scanBothSession?.sharedReview, !refreshed.queuedEntries(in: session).isEmpty else { return }
         for entry in session.entries where entry.awaitsImport {
-            guard let jobID = entry.jobID, let volume = refreshed.volumes[entry.id] else { return }
-            if volume.totals.copyFiles == 0 {
-                scanBothSession?.skipEntry(entry.id)
+            guard let jobID = entry.jobID, let confirmation = refreshed.volumes[entry.id]?.confirmation else { return }
+            if confirmation.copyFileCount == 0 {
+                guard let files = refreshed.sources[entry.id]?.files else { return }
+                scanBothSession?.resolveWithoutCopying(
+                    entry.id, verifiedDestinationCopies: confirmation.destinations.existingCopies,
+                    receipt: ScanBothSession.NoCopyReceipt(files: files, plans: confirmation.plans)
+                )
             } else {
-                scanBothSession?.setConfirmation(volume.confirmation, for: jobID)
+                scanBothSession?.setConfirmation(confirmation, for: jobID)
             }
         }
         folderAccessFeedback = nil
@@ -3779,6 +4088,21 @@ final class AppModel: ObservableObject {
 
     private func loadAndValidateSharedScanBothReview(_ previous: ScanBothReview, session: ScanBothSession) -> Bool {
         guard loadSharedScanBothReview(), let refreshed = scanBothSession?.sharedReview else { return false }
+        let pending = session.entries.filter(\.awaitsImport)
+        if session.hasStartedImports {
+            let needsReview = pending.compactMap { entry in
+                refreshed.volumes[entry.id]?.rows.contains(where: \.hasMissingDeferredDestinationMatch) == true
+                    ? entry.jobID : nil
+            }
+            if !needsReview.isEmpty {
+                for jobID in needsReview {
+                    requireRescan(for: jobID, reason: .reviewedDestinationChanged)
+                }
+                return false
+            }
+        } else if restoreMissingDestinationMatches(in: pending.flatMap({ refreshed.volumes[$0.id]?.rows ?? [] })) {
+            return false
+        }
         if refreshed.blockingMessage != nil {
             // The footer already shows this live plan error. Keeping a second copy would outlive changes to the plan.
             folderAccessFeedback = nil
@@ -3874,9 +4198,14 @@ final class AppModel: ObservableObject {
         }
         if let builder = confirmation.sharedBuilder {
             guard confirmation.destinations.matches() else {
+                let lostVerifiedCopy = !confirmation.destinations.existingCopies.changedPaths.isEmpty
                 scanBothSession?.setConfirmation(nil, for: summary.jobID)
                 returnToScanBothResults()
-                showFolderAccessError { L10n.tr("The import plan changed. Review it before copying.") }
+                if lostVerifiedCopy {
+                    requireRescan(for: summary.jobID, reason: .reviewedDestinationChanged)
+                } else {
+                    showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+                }
                 return
             }
             activateSharedScanBothVolume(summary)
@@ -3967,6 +4296,7 @@ final class AppModel: ObservableObject {
         insta360RescanRecovery = insta360Recovery.flatMap { $0.isEmpty ? nil : $0 }
         self.rescanContext = rescanContext
         currentSummary = summary
+        importFileSelection = draft?.fileSelection ?? .init()
         if isReviewingScanBothVolume {
             validatePaths()
         }
@@ -4956,10 +5286,10 @@ final class AppModel: ObservableObject {
         return context()
     }
 
-    private func requireRescan(for jobID: String) {
+    private func requireRescan(for jobID: String, reason: SDImportError = .reviewedSourceChanged) {
         jobsRequiringRescan.insert(jobID)
         scanBothSession?.setConfirmation(nil, for: jobID)
-        showFolderAccessError { L10n.tr("Source changed since scan; scan again") }
+        showFolderAccessError { Self.errorMessage(for: reason) }
     }
 
     func saveOnboardingSetup() {
@@ -5586,22 +5916,32 @@ final class AppModel: ObservableObject {
         if isReviewingScanBothVolume, scanBothSession?.destinationRoot?.matches() != true {
             return false
         }
+        var destinationRows = previewRows.filter { $0.willCopy || $0.disposition == .alreadyExists }
         if useOriginalInsta360Folders, let recovery = insta360RescanRecovery {
-            let copyRows = previewRows.filter(\.willCopy)
-            let originalFolders = copyRows.compactMap { recovery.originalFolder(for: $0.sourcePath) }
+            let originalFolders = Set(destinationRows.compactMap { recovery.originalFolder(for: $0.sourcePath) })
             if AppDistribution.current == .macAppStore,
                originalFolders.contains(where: {
                    !hasActiveFolderAccess(covering: $0.path, additionalAccess: rescanContext?.access ?? [])
                }) {
                 return false
             }
-            if !copyRows.isEmpty, originalFolders.count == copyRows.count {
-                return true
-            }
+            destinationRows.removeAll { recovery.originalFolder(for: $0.sourcePath) != nil }
         }
+        guard !destinationRows.isEmpty else { return true }
+
+        let purposes: Set<BookmarkPurpose>
+        if organizationPreset == .classicDatedFolders {
+            purposes = Set(destinationRows.map { row in
+                row.mediaKind == .photo && row.visualGroupKind != .insta360Clip ? .photos : .videos
+            })
+        } else {
+            purposes = Set(requiredDestinationPurposes())
+        }
+
         let access = isReviewingScanBothVolume ? scanBothDestinationAccess : []
-        return requiredDestinationValidations().allSatisfy {
-            $0.isUsable && !destinationNeedsAccess($0, additionalAccess: access)
+        return purposes.allSatisfy { purpose in
+            let validation = purpose == .photos ? photosValidation : videosValidation
+            return validation.isUsable && !destinationNeedsAccess(validation, additionalAccess: access)
         }
     }
 
@@ -5620,12 +5960,6 @@ final class AppModel: ObservableObject {
             return [.photos]
         case .footageBackup:
             return [.videos]
-        }
-    }
-
-    private func requiredDestinationValidations() -> [PathValidationResult] {
-        requiredDestinationPurposes().map { purpose in
-            purpose == .photos ? photosValidation : videosValidation
         }
     }
 
@@ -5745,17 +6079,18 @@ final class AppModel: ObservableObject {
         existing: [String: ImportPreviewSession],
         inclusion: (photos: Bool, videos: Bool, sidecars: Bool)? = nil
     ) -> [ImportPreviewSession] {
-        let grouped = Dictionary(grouping: files) { ImportPlanBuilder.sessionDate(for: $0) }
+        let photoPairDates = PhotoPairDetector().reviewDates(files: files)
+        let grouped = Dictionary(grouping: files) {
+            photoPairDates[$0.sourcePath] ?? ImportPlanBuilder.sessionDate(for: $0)
+        }
         let defaults = inclusion ?? defaultDateInclusion
         let normalizedDefaultLabel = Self.defaultSessionLabel(for: defaultLabel)
-        let cardHasVideos = files.contains { $0.mediaKind == .video }
+        let videoPreviewJPEGPaths = SidecarAssociator().videoPreviewJPEGPaths(in: files)
 
         return grouped.keys.sorted().map { date in
             let files = grouped[date] ?? []
             let prior = existing[date]
-            let likelyVideoPreviewJPEGCount = cardHasVideos
-                ? files.filter(MediaFileHeuristics.isLikelyVideoPreviewJPEG).count
-                : 0
+            let likelyVideoPreviewJPEGCount = files.count { videoPreviewJPEGPaths.contains($0.sourcePath) }
             return ImportPreviewSession(
                 date: date,
                 label: prior?.label ?? normalizedDefaultLabel,

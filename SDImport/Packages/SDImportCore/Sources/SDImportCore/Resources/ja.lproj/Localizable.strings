@@ -679,3 +679,20 @@
 "macOS still denies access to %@. Change the folder’s permissions and try again." = "macOS は %@ へのアクセスを引き続き拒否しています。フォルダのアクセス権を変更して、もう一度お試しください。";
 "The import reports could not be updated. %@ SD Import will retry on the next launch." = "読み込みレポートを更新できませんでした。%@ SD Import は次回の起動時に再試行します。";
 "Import History could not be updated. %@" = "読み込み履歴を更新できませんでした。%@";
+
+/* File selection in Review Import */
+"All new files" = "すべての新規ファイル";
+"Choose dates" = "日付を選択";
+"Choose files" = "ファイルを選択";
+"Files to copy" = "コピーするファイル";
+"Clear selection" = "選択を解除";
+"Select all" = "すべて選択";
+"Copy %@" = "%@をコピー";
+"Space" = "スペース";
+
+/* File inspector and copy receipt */
+"Select a file to see its details" = "詳細を表示するファイルを選択してください";
+"Left out by selection" = "選択から除外";
+"Outside the import plan" = "読み込み計画の対象外";
+"Already present" = "すでに存在";
+"Other skipped files" = "その他のスキップされたファイル";
