@@ -72,17 +72,19 @@ struct ImportFileBrowser: View {
         selection.activeFilter(copyCount: copyCount)
     }
 
-    private var allItems: [ImportPreviewVisualItem] {
-        visualItems()
+    private var copyItems: [ImportPreviewVisualItem] {
+        visualItems(splitSidecars: true).filter { $0.rows.contains(where: \.canChooseForCopy) }
+    }
+
+    private var copyItemsByDate: [String: [ImportPreviewVisualItem]] {
+        Dictionary(grouping: copyItems, by: \.primaryRow.date)
     }
 
     private var filteredItems: [ImportPreviewVisualItem] {
-        let items = allItems
         if isChoosingFiles {
-            return items.filter { $0.rows.contains(where: \.canChooseForCopy) }
-                .sorted { $0.primaryRow.date > $1.primaryRow.date }
+            return copyItems.sorted { $0.primaryRow.date > $1.primaryRow.date }
         }
-        return sortedItems(items.filter { item in
+        return sortedItems(visualItems().filter { item in
             item.rows.contains(where: fileFilter.includes)
         })
     }
@@ -213,12 +215,7 @@ struct ImportFileBrowser: View {
     }
 
     private func dateChoices(_ copySelection: CopySelection) -> some View {
-        let grouped = allItems.reduce(into: [String: [ImportPreviewRow]]()) { dates, item in
-            let pairDate = item.isPhotoPair ? item.primaryRow.date : nil
-            for row in item.rows where row.canChooseForCopy {
-                dates[pairDate ?? row.date, default: []].append(row)
-            }
-        }
+        let grouped = copyItemsByDate
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Spacer()
@@ -230,7 +227,7 @@ struct ImportFileBrowser: View {
             }
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(grouped.keys.sorted(by: >), id: \.self) { date in
-                    dateChoiceRow(date, choice: ImportCopyChoice(grouped[date, default: []]))
+                    dateChoiceRow(date, choice: ImportCopyChoice(grouped[date, default: []].flatMap(\.rows)))
                     Divider()
                 }
             }
@@ -380,8 +377,8 @@ struct ImportFileBrowser: View {
         LazyVStack(spacing: 0) {
             fileListHeader
             if isChoosingFiles {
-                let page = Dictionary(grouping: pagedItems) { $0.primaryRow.date }
-                let dates = Dictionary(grouping: filteredItems) { $0.primaryRow.date }
+                let page = Dictionary(grouping: pagedItems, by: \.primaryRow.date)
+                let dates = copyItemsByDate
                 ForEach(page.keys.sorted(by: >), id: \.self) { date in
                     dateGroupHeader(date, items: dates[date, default: []])
                     ForEach(page[date, default: []], content: tableItem)
@@ -395,7 +392,7 @@ struct ImportFileBrowser: View {
     @ViewBuilder
     private func tableItem(_ item: ImportPreviewVisualItem) -> some View {
         if item.rows.count == 1 {
-            previewListButton(row: item.primaryRow)
+            previewListButton(row: item.primaryRow, sidecarDescription: item.sidecarDescription)
         } else {
             HStack(alignment: .top, spacing: 0) {
                 if isChoosingFiles, item.usesGroupCopyCheckbox {
@@ -454,8 +451,8 @@ struct ImportFileBrowser: View {
     private var fileGrid: some View {
         if isChoosingFiles {
             LazyVStack(alignment: .leading, spacing: 8) {
-                let page = Dictionary(grouping: pagedItems) { $0.primaryRow.date }
-                let dates = Dictionary(grouping: filteredItems) { $0.primaryRow.date }
+                let page = Dictionary(grouping: pagedItems, by: \.primaryRow.date)
+                let dates = copyItemsByDate
                 ForEach(page.keys.sorted(by: >), id: \.self) { date in
                     dateGroupHeader(date, items: dates[date, default: []])
                     grid(page[date, default: []])
@@ -574,15 +571,17 @@ struct ImportFileBrowser: View {
     }
 
     @ViewBuilder
-    private func previewListButton(row: ImportPreviewRow, showsCopyChoice: Bool = true) -> some View {
+    private func previewListButton(
+        row: ImportPreviewRow, showsCopyChoice: Bool = true, sidecarDescription: String? = nil
+    ) -> some View {
         if isChoosingFiles, showsCopyChoice {
             HStack(spacing: 0) {
                 listCopyChoice(ImportCopyChoice([row]), title: row.filename, id: row.id)
-                listPreviewButton(row: row)
+                listPreviewButton(row: row, sidecarDescription: sidecarDescription)
             }
             .padding(.leading, 10)
         } else {
-            listPreviewButton(row: row)
+            listPreviewButton(row: row, sidecarDescription: sidecarDescription)
         }
     }
 
@@ -600,13 +599,14 @@ struct ImportFileBrowser: View {
             .accessibilityIdentifier("import.review.choose-file.\(id)")
     }
 
-    private func listPreviewButton(row: ImportPreviewRow) -> some View {
-        previewButton(for: row) {
+    private func listPreviewButton(row: ImportPreviewRow, sidecarDescription: String?) -> some View {
+        let fileContext = [sourceNames[row.id], sidecarDescription].compactMap { $0 }.joined(separator: " · ")
+        return previewButton(for: row) {
             ImportPreviewListRow(
                 row: row,
                 destinationText: destinationText(for: row),
                 isSelected: selection.rowID == row.id,
-                sourceName: sourceNames[row.id]
+                fileContext: fileContext
             )
         }
         .contextMenu {
@@ -670,7 +670,7 @@ struct ImportFileBrowser: View {
         row.visualGroupID.map { GroupKey(source: sourceNames[row.id], group: $0) }
     }
 
-    private func visualItems() -> [ImportPreviewVisualItem] {
+    private func visualItems(splitSidecars: Bool = false) -> [ImportPreviewVisualItem] {
         let pairs = rows.compactMap { row in groupKey(for: row).map { ($0, row) } }
         var groups = Dictionary(grouping: pairs, by: \.0).mapValues { $0.map(\.1) }
         var items: [ImportPreviewVisualItem] = []
@@ -678,9 +678,19 @@ struct ImportFileBrowser: View {
             let sourceName = sourceNames[row.id]
             if let key = groupKey(for: row) {
                 guard let members = groups.removeValue(forKey: key) else { continue }
-                items.append(ImportPreviewVisualItem(
-                    id: "group:\(row.id)", rows: members, totalGroupCount: members.count, sourceName: sourceName
-                ))
+                if splitSidecars && row.visualGroupKind == .videoSidecars {
+                    let videoName = members.first { $0.mediaKind == .video }?.filename
+                    items.append(contentsOf: members.map { member in
+                        ImportPreviewVisualItem(
+                            id: "file:\(member.id)", rows: [member], totalGroupCount: 1, sourceName: sourceNames[member.id],
+                            associatedVideoName: member.mediaKind == .video ? nil : videoName
+                        )
+                    })
+                } else {
+                    items.append(ImportPreviewVisualItem(
+                        id: "group:\(row.id)", rows: members, totalGroupCount: members.count, sourceName: sourceName
+                    ))
+                }
             } else {
                 items.append(ImportPreviewVisualItem(
                     id: "file:\(row.id)", rows: [row], totalGroupCount: 1, sourceName: sourceName
@@ -816,7 +826,7 @@ private struct ImportPreviewListRow: View {
     let row: ImportPreviewRow
     let destinationText: String
     let isSelected: Bool
-    let sourceName: String?
+    let fileContext: String
 
     var body: some View {
         HStack(spacing: 12) {
@@ -827,8 +837,8 @@ private struct ImportPreviewListRow: View {
                 Text(row.filename)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let sourceName {
-                    Text(sourceName)
+                if !fileContext.isEmpty {
+                    Text(fileContext)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -867,7 +877,7 @@ private struct ImportPreviewListRow: View {
     private var accessibilityLabel: String {
         let size = L10n.fileSize(row.size)
         let details = "\(row.filename), \(row.status), \(row.mediaKind.displayTitle), \(size), \(destinationText)"
-        return [sourceName, details].compactMap { $0 }.joined(separator: ", ")
+        return fileContext.isEmpty ? details : "\(fileContext), \(details)"
     }
 }
 
@@ -876,6 +886,11 @@ private struct ImportPreviewVisualItem: Identifiable {
     let rows: [ImportPreviewRow]
     let totalGroupCount: Int
     let sourceName: String?
+    var associatedVideoName: String? = nil
+
+    var sidecarDescription: String? {
+        associatedVideoName.map { "\(L10n.tr("Support file")) · \($0)" }
+    }
 
     var isPhotoPair: Bool { rows.first?.visualGroupKind == .rawJPEG }
     var usesGroupCopyCheckbox: Bool { rows.first?.copySelectionGroupKey != nil }
@@ -912,6 +927,9 @@ private struct ImportPreviewVisualItem: Identifiable {
                 ? L10n.tr("RAW + JPEG · \(rows.count) files")
                 : L10n.tr("\(primaryRow.mediaKind.displayTitle) · \(rows.count) of \(totalGroupCount) paired files")
         case .videoSidecars:
+            if totalGroupCount == 1 {
+                return sidecarDescription ?? primaryRow.mediaKind.displayTitle
+            }
             if rows.count == totalGroupCount {
                 return L10n.tr("Video + \(max(0, rows.count - 1)) sidecars")
             }

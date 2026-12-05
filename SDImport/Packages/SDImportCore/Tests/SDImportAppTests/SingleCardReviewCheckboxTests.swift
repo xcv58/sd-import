@@ -167,6 +167,73 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         try await assertCopySelection(previewMode: "grid")
     }
 
+    func testOptionalSupportFileSelectionInList() async throws {
+        try await assertSupportFileSelection(previewMode: "list")
+    }
+
+    func testOptionalSupportFileSelectionInGrid() async throws {
+        try await assertSupportFileSelection(previewMode: "grid")
+    }
+
+    private func assertSupportFileSelection(previewMode: String) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("Clip.mp4", date),
+            ("Clip.srt", date),
+            ("Clip.xml", date.addingTimeInterval(300_000))
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        model.includesCameraSupportFiles = true
+        let video = try XCTUnwrap(model.previewRows.first { $0.filename == "Clip.mp4" })
+        let srt = try XCTUnwrap(model.previewRows.first { $0.filename == "Clip.srt" })
+        let xml = try XCTUnwrap(model.previewRows.first { $0.filename == "Clip.xml" })
+        XCTAssertEqual(video.date, srt.date)
+        XCTAssertNotEqual(video.date, xml.date)
+        XCTAssertNotNil(video.visualGroupID)
+        XCTAssertEqual(video.visualGroupID, xml.visualGroupID)
+        XCTAssertEqual(video.visualGroupID, srt.visualGroupID)
+
+        try withCopySelectionReview(fixture, previewMode: previewMode) { review in
+            let videoDate = "import.review.choose-date.\(video.date)"
+            let xmlDate = "import.review.choose-date.\(xml.date)"
+            @MainActor func queuedFiles() -> Set<String> { Set(model.previewRows.filter(\.willCopy).map(\.filename)) }
+
+            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.srt", "Clip.xml"])
+            try press(in: review, label: L10n.tr("Choose dates"))
+            try press(in: review, identifier: videoDate)
+            XCTAssertEqual(queuedFiles(), ["Clip.xml"])
+            try press(in: review, identifier: videoDate)
+            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.srt", "Clip.xml"])
+
+            try press(in: review, label: L10n.tr("Choose files"))
+            XCTAssertNotNil(waitForValue {
+                find(in: review) { element in
+                    guard attribute(kAXRoleAttribute, of: element) as? String == kAXButtonRole,
+                          let label = attribute(kAXDescriptionAttribute, of: element) as? String else { return false }
+                    return label.contains(xml.filename) && label.contains(video.filename)
+                }
+            }, "The XML's own preview should identify its associated video")
+            try press(in: review, identifier: videoDate)
+            XCTAssertEqual(queuedFiles(), ["Clip.xml"])
+            assertSelectionValue(1, in: review, identifier: xmlDate)
+            try press(in: review, identifier: videoDate)
+            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.srt", "Clip.xml"])
+            try press(in: review, identifier: "import.review.choose-file.\(srt.id)")
+            XCTAssertEqual(queuedFiles(), ["Clip.mp4", "Clip.xml"])
+            try press(in: review, identifier: "import.review.choose-file.\(xml.id)")
+            XCTAssertEqual(queuedFiles(), ["Clip.mp4"])
+            assertSelectionValue(2, in: review, identifier: videoDate)
+            assertSelectionValue(0, in: review, identifier: xmlDate)
+        }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try XCTUnwrap(model.currentImportReceipt)
+        XCTAssertEqual(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename), ["Clip.mp4"])
+    }
+
     private func assertCopySelection(previewMode: String) async throws {
         let first = Date(timeIntervalSince1970: 1_700_000_000)
         let fixture = try SingleCardReviewFixture(files: [
@@ -182,6 +249,14 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         let raw = try XCTUnwrap(model.previewRows.first { $0.filename == "Second.dng" })
         XCTAssertNotEqual(raw.date, second.date)
 
+        try withCopySelectionReview(fixture, previewMode: previewMode) { review in
+            try assertPairCopySelection(model: model, in: review, previewMode: previewMode, other: other, second: second, raw: raw)
+        }
+    }
+
+    private func withCopySelectionReview(
+        _ fixture: SingleCardReviewFixture, previewMode: String, perform: (AXUIElement) throws -> Void
+    ) throws {
         let suite = "ImportCopySelectionTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set(previewMode, forKey: "SDImport.importPreviewMode")
@@ -192,7 +267,7 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
         window.title = suite
         window.contentView = NSHostingView(rootView: ImportPreviewView()
             .defaultAppStorage(defaults)
-            .environmentObject(model)
+            .environmentObject(fixture.model)
             .environmentObject(fixture.purchaseManager)
             .environment(\.accessibilityEnabled, true))
         window.alphaValue = 0
@@ -210,7 +285,13 @@ final class SingleCardReviewCheckboxTests: XCTestCase {
                 } != nil
             }
         }, "The \(previewMode) review window must be accessible")
+        try perform(review)
+    }
 
+    private func assertPairCopySelection(
+        model: AppModel, in review: AXUIElement, previewMode: String,
+        other: ImportPreviewRow, second: ImportPreviewRow, raw: ImportPreviewRow
+    ) throws {
         func assertQueued(_ names: Set<String>, line: UInt = #line) {
             let actual = waitForValue {
                 let queued = Set(model.previewRows.filter(\.willCopy).map(\.filename))
