@@ -696,6 +696,24 @@ public struct JobRepository {
         try updateJobImportPlan(jobID: jobID, destinationRoots: nil, updates: updates)
     }
 
+    public func invalidateDestinationMatches(jobID: String, paths: Set<String>) throws {
+        try pool.write { db in
+            for path in paths {
+                try db.execute(
+                    sql: """
+                    UPDATE job_files
+                    SET decision = ?, known_source = NULL, copy_status = ?, error = NULL, completed_at = NULL
+                    WHERE job_id = ? AND dest_path = ? AND known_source = ? AND copy_status = ?
+                    """,
+                    arguments: [
+                        FileDecision.new.databaseValue, CopyStatus.pending.databaseValue, jobID, path,
+                        KnownFileSource.destination.rawValue, CopyStatus.skipped.databaseValue
+                    ]
+                )
+            }
+        }
+    }
+
     public func updateJobImportPlan(
         jobID: String,
         destinationRoots: DestinationRoots?,

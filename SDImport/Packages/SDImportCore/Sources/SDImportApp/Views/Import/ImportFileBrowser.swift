@@ -80,30 +80,23 @@ struct ImportFileBrowser: View {
         Dictionary(grouping: copyItems, by: \.primaryRow.date)
     }
 
-    private var filteredItems: [ImportPreviewVisualItem] {
-        if isChoosingFiles {
-            return copyItems.sorted { $0.primaryRow.date > $1.primaryRow.date }
+    private struct FilePage {
+        let items: ArraySlice<ImportPreviewVisualItem>
+        let index: Int
+        let pageCount: Int
+        let itemCount: Int
+
+        init(orderedItems: [ImportPreviewVisualItem], requestedIndex: Int, pageSize: Int) {
+            itemCount = orderedItems.count
+            pageCount = max(1, (itemCount + pageSize - 1) / pageSize)
+            index = min(requestedIndex, pageCount - 1)
+            let start = index * pageSize
+            items = orderedItems[start..<min(start + pageSize, itemCount)]
         }
-        return sortedItems(visualItems().filter { item in
-            item.rows.contains(where: fileFilter.includes)
-        })
-    }
 
-    private var filePageCount: Int {
-        max(1, Int(ceil(Double(filteredItems.count) / Double(filePageSize))))
-    }
-
-    private var currentFilePage: Int {
-        min(selection.page, filePageCount - 1)
-    }
-
-    private var pagedItems: [ImportPreviewVisualItem] {
-        let start = currentFilePage * filePageSize
-        let end = min(start + filePageSize, filteredItems.count)
-        guard start < end else {
-            return []
+        var sectionsByDate: [String: [ImportPreviewVisualItem]] {
+            Dictionary(grouping: items, by: \.primaryRow.date)
         }
-        return Array(filteredItems[start..<end])
     }
 
     var body: some View {
@@ -149,37 +142,49 @@ struct ImportFileBrowser: View {
 
     private var fileBrowserBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Group {
-                if isChoosingDates, let copySelection {
-                    dateChoices(copySelection)
-                } else if filteredItems.isEmpty {
-                    ContentUnavailableView(
-                        L10n.tr("No Matching Files"),
-                        systemImage: "line.3.horizontal.decrease.circle"
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if previewMode == .list {
-                    fileTable
-                } else {
-                    fileGrid
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(L10n.tr("Import file preview"))
-
-            if !isChoosingDates, filePageCount > 1 {
-                filePagination
+            if isChoosingDates, let copySelection {
+                dateChoices(copySelection)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(L10n.tr("Import file preview"))
+            } else {
+                filePageContent
             }
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
         .background(
             AppSurfacePalette.contentBackground,
-            in: .rect(
-                bottomLeadingRadius: 8,
-                bottomTrailingRadius: 8
-            )
+            in: .rect(bottomLeadingRadius: 8, bottomTrailingRadius: 8)
         )
+    }
+
+    private var filePageContent: some View {
+        let dates = isChoosingFiles ? copyItemsByDate : [:]
+        let orderedItems = isChoosingFiles
+            ? dates.keys.sorted(by: >).flatMap { dates[$0, default: []] }
+            : sortedItems(visualItems().filter { $0.rows.contains(where: fileFilter.includes) })
+        let page = FilePage(orderedItems: orderedItems, requestedIndex: selection.page, pageSize: filePageSize)
+        return Group {
+            Group {
+                if page.items.isEmpty {
+                    ContentUnavailableView(
+                        L10n.tr("No Matching Files"),
+                        systemImage: "line.3.horizontal.decrease.circle"
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if previewMode == .list {
+                    fileTable(page, dates: dates)
+                } else {
+                    fileGrid(page, dates: dates)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(L10n.tr("Import file preview"))
+
+            if page.pageCount > 1 {
+                filePagination(page)
+            }
+        }
     }
 
     private var copySelectionToolbar: some View {
@@ -361,9 +366,9 @@ struct ImportFileBrowser: View {
         .accessibilityIdentifier("import.review.preview-mode")
     }
 
-    private var fileTable: some View {
+    private func fileTable(_ page: FilePage, dates: [String: [ImportPreviewVisualItem]]) -> some View {
         ScrollView(.horizontal) {
-            fileTableRows
+            fileTableRows(page, dates: dates)
                 .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
                     // Leave room for the column minimums and the disclosure indentation.
                     max(width, isChoosingFiles ? 730 : 700)
@@ -373,18 +378,17 @@ struct ImportFileBrowser: View {
         .accessibilityIdentifier("import.review.file-table")
     }
 
-    private var fileTableRows: some View {
+    private func fileTableRows(_ page: FilePage, dates: [String: [ImportPreviewVisualItem]]) -> some View {
         LazyVStack(spacing: 0) {
             fileListHeader
             if isChoosingFiles {
-                let page = Dictionary(grouping: pagedItems, by: \.primaryRow.date)
-                let dates = copyItemsByDate
-                ForEach(page.keys.sorted(by: >), id: \.self) { date in
+                let sections = page.sectionsByDate
+                ForEach(sections.keys.sorted(by: >), id: \.self) { date in
                     dateGroupHeader(date, items: dates[date, default: []])
-                    ForEach(page[date, default: []], content: tableItem)
+                    ForEach(sections[date, default: []], content: tableItem)
                 }
             } else {
-                ForEach(pagedItems, content: tableItem)
+                ForEach(page.items, content: tableItem)
             }
         }
     }
@@ -448,22 +452,21 @@ struct ImportFileBrowser: View {
     }
 
     @ViewBuilder
-    private var fileGrid: some View {
+    private func fileGrid(_ page: FilePage, dates: [String: [ImportPreviewVisualItem]]) -> some View {
         if isChoosingFiles {
             LazyVStack(alignment: .leading, spacing: 8) {
-                let page = Dictionary(grouping: pagedItems, by: \.primaryRow.date)
-                let dates = copyItemsByDate
-                ForEach(page.keys.sorted(by: >), id: \.self) { date in
+                let sections = page.sectionsByDate
+                ForEach(sections.keys.sorted(by: >), id: \.self) { date in
                     dateGroupHeader(date, items: dates[date, default: []])
-                    grid(page[date, default: []])
+                    grid(sections[date, default: []][...])
                 }
             }
         } else {
-            grid(pagedItems)
+            grid(page.items)
         }
     }
 
-    private func grid(_ items: [ImportPreviewVisualItem]) -> some View {
+    private func grid(_ items: ArraySlice<ImportPreviewVisualItem>) -> some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 155, maximum: 240), spacing: 10)],
             alignment: .leading,
@@ -495,34 +498,34 @@ struct ImportFileBrowser: View {
         .padding(.vertical, 4)
     }
 
-    private var filePagination: some View {
+    private func filePagination(_ page: FilePage) -> some View {
         HStack(spacing: 10) {
-            Text(filePageRangeText)
+            Text(filePageRangeText(page))
                 .foregroundStyle(.secondary)
 
             Spacer(minLength: 8)
 
             Button {
-                selection.page = max(0, currentFilePage - 1)
+                selection.page = max(0, page.index - 1)
                 selection.rowID = nil
             } label: {
                 Label(L10n.tr("Previous Page"), systemImage: "chevron.left")
             }
             .labelStyle(.iconOnly)
-            .disabled(currentFilePage == 0)
+            .disabled(page.index == 0)
             .help(L10n.tr("Previous page"))
 
-            Text(L10n.tr("Page \(currentFilePage + 1) of \(filePageCount)"))
+            Text(L10n.tr("Page \(page.index + 1) of \(page.pageCount)"))
                 .monospacedDigit()
 
             Button {
-                selection.page = min(filePageCount - 1, currentFilePage + 1)
+                selection.page = min(page.pageCount - 1, page.index + 1)
                 selection.rowID = nil
             } label: {
                 Label(L10n.tr("Next Page"), systemImage: "chevron.right")
             }
             .labelStyle(.iconOnly)
-            .disabled(currentFilePage == filePageCount - 1)
+            .disabled(page.index == page.pageCount - 1)
             .help(L10n.tr("Next page"))
         }
         .font(.caption)
@@ -530,10 +533,10 @@ struct ImportFileBrowser: View {
         .accessibilityLabel(L10n.tr("File pages"))
     }
 
-    private var filePageRangeText: String {
-        let start = currentFilePage * filePageSize + 1
-        let end = min(start + filePageSize - 1, filteredItems.count)
-        return L10n.tr("Showing \(start)\u{2013}\(end) of \(filteredItems.count)")
+    private func filePageRangeText(_ page: FilePage) -> String {
+        let start = page.index * filePageSize + 1
+        let end = start + page.items.count - 1
+        return L10n.tr("Showing \(start)\u{2013}\(end) of \(page.itemCount)")
     }
 
     private var fileFilterBinding: Binding<ImportPreviewFileFilter> {
@@ -886,7 +889,20 @@ private struct ImportPreviewVisualItem: Identifiable {
     let rows: [ImportPreviewRow]
     let totalGroupCount: Int
     let sourceName: String?
-    var associatedVideoName: String? = nil
+    let associatedVideoName: String?
+    let primaryRow: ImportPreviewRow
+
+    init(
+        id: String, rows: [ImportPreviewRow], totalGroupCount: Int, sourceName: String?,
+        associatedVideoName: String? = nil
+    ) {
+        self.id = id
+        self.rows = rows
+        self.totalGroupCount = totalGroupCount
+        self.sourceName = sourceName
+        self.associatedVideoName = associatedVideoName
+        self.primaryRow = Self.findPrimaryRow(in: rows)
+    }
 
     var sidecarDescription: String? {
         associatedVideoName.map { "\(L10n.tr("Support file")) · \($0)" }
@@ -895,8 +911,9 @@ private struct ImportPreviewVisualItem: Identifiable {
     var isPhotoPair: Bool { rows.first?.visualGroupKind == .rawJPEG }
     var usesGroupCopyCheckbox: Bool { rows.first?.copySelectionGroupKey != nil }
 
-    var primaryRow: ImportPreviewRow {
-        if isPhotoPair {
+    private static func findPrimaryRow(in rows: [ImportPreviewRow]) -> ImportPreviewRow {
+        guard rows.count > 1 else { return rows[0] }
+        if rows[0].visualGroupKind == .rawJPEG {
             return rows.first(where: { ["jpg", "jpeg"].contains(URL(fileURLWithPath: $0.filename).pathExtension.lowercased()) })
                 ?? rows[0]
         }

@@ -51,6 +51,7 @@ struct ScanBothSession {
         var confirmation: Confirmation?
         var result: ImportResult?
         var skippedBreakdown: ImportSkippedBreakdown?
+        var verifiedDestinationCopies: ReviewedImportDestinations.ExistingCopies?
         fileprivate var renderCopyInterruption: (() -> String)?
         var copyInterruption: String? { renderCopyInterruption?() }
         var hasCopyReceipt: Bool { result != nil || renderCopyInterruption != nil }
@@ -243,16 +244,36 @@ struct ScanBothSession {
         entries[index].confirmation = nil
     }
 
-    mutating func recordImport(_ result: ImportResult, skippedBreakdown: ImportSkippedBreakdown? = nil) {
+    mutating func recordImport(
+        _ result: ImportResult, skippedBreakdown: ImportSkippedBreakdown? = nil,
+        verifiedDestinationCopies: ReviewedImportDestinations.ExistingCopies? = nil
+    ) {
         guard let index = entries.firstIndex(where: { $0.jobID == result.jobID }) else { return }
         entries[index].result = result
         entries[index].skippedBreakdown = skippedBreakdown
         entries[index].renderCopyInterruption = nil
         if result.failedFiles == 0 {
             entries[index].disposition = .imported
+            entries[index].verifiedDestinationCopies = verifiedDestinationCopies
             entries[index].draft = nil
             entries[index].reviewNeedsAttention = false
         }
+    }
+
+    mutating func resolveWithoutCopying(
+        _ id: UUID, verifiedDestinationCopies: ReviewedImportDestinations.ExistingCopies
+    ) {
+        guard let index = entries.firstIndex(where: { $0.id == id && $0.canSkip }) else { return }
+        skipEntry(id)
+        entries[index].verifiedDestinationCopies = verifiedDestinationCopies
+    }
+
+    mutating func invalidateVerifiedCopies(for jobID: String, message: @escaping () -> String) {
+        guard let index = entries.firstIndex(where: { $0.jobID == jobID }) else { return }
+        entries[index].disposition = .pending
+        entries[index].verifiedDestinationCopies = nil
+        entries[index].skippedBreakdown = nil
+        entries[index].renderCopyInterruption = message
     }
 
     mutating func recordInterruptedImport(
@@ -2715,7 +2736,14 @@ final class AppModel: ObservableObject {
             return
         }
 
-        startImport(jobID: jobID, databaseURL: databaseURL, builder: plan.builder, approvedPlans: plan.files)
+        guard let existingCopies = ReviewedImportDestinations.ExistingCopies(plans: plan.files) else {
+            showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+            return
+        }
+        startImport(
+            jobID: jobID, databaseURL: databaseURL, builder: plan.builder, approvedPlans: plan.files,
+            reviewedExistingCopies: existingCopies
+        )
     }
 
     private func validatedImportPlan(
@@ -2761,6 +2789,7 @@ final class AppModel: ObservableObject {
         if refreshedPlan == nil {
             updatePreviewPlanCache(rows: makePreviewRows(files: currentPreviewFiles, plans: plans))
         }
+        if restoreMissingDestinationMatches(in: previewRows) { return nil }
         let planChanged = previewRows != reviewedRows
             || confirmation.map { $0.plans != plans || !$0.destinations.matches() } == true
         guard !planChanged else {
@@ -2885,6 +2914,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func restoreMissingDestinationMatches(in rows: [ImportPreviewRow]) -> Bool {
+        if usesSharedFileSelection, scanBothSession?.hasStartedImports == true { return false }
+        let missingIDs = Set(rows.lazy.filter {
+            $0.isDeferredByDestinationMatch && $0.disposition == .excluded
+        }.map(\.id))
+        guard !missingIDs.isEmpty else { return false }
+        var selection = currentFileSelection
+        selection.setIncluded(true, fileIDs: missingIDs)
+        updateImportFileSelection(selection)
+        showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+        return true
+    }
+
     func setReimportSelection(_ fileIDs: Set<Int64>, requested: Bool, volumeID: UUID? = nil) {
         guard !isWorking, !isEjectingSource, !isScanBothPlanLocked, importUIPhase == .review,
               let databaseURL else { return }
@@ -2991,12 +3033,16 @@ final class AppModel: ObservableObject {
         databaseURL: URL,
         builder: ImportPlanBuilder,
         approvedPlans: [ImportFilePlan],
-        reviewedDestinations: ReviewedImportDestinations? = nil
+        reviewedDestinations: ReviewedImportDestinations? = nil,
+        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil
     ) {
         let scanBothEntry = scanBothSession?.entry(for: jobID)
         let isScanBothImport = scanBothEntry != nil
         let reviewedSourceFiles = scanBothEntry?.reviewedSourceFiles
         let startedApproval = scanBothEntry?.confirmation
+        let previouslyVerifiedCopies = scanBothSession?.entries.compactMap { entry in
+            entry.jobID.flatMap { jobID in entry.verifiedDestinationCopies.map { (jobID, $0) } }
+        } ?? []
         let expectedSource = scanBothEntry?.volume
             ?? singleScanMount.flatMap { $0.jobID == jobID ? $0.volume : nil }
         let currentSource = expectedSource.flatMap { volume in
@@ -3068,6 +3114,7 @@ final class AppModel: ObservableObject {
                         portableReceiptsEnabled: portableImportReceiptsEnabled,
                         reviewedInsta360RescanMembers: reviewedInsta360RescanMembers,
                         reviewedDestinations: reviewedDestinations,
+                        reviewedExistingCopies: reviewedExistingCopies,
                         reviewedSourceFiles: reviewedSourceFiles,
                         preserveUntouchedScanOnCancellation: {
                             guard isScanBothImport, let expectedSource else { return false }
@@ -3126,6 +3173,23 @@ final class AppModel: ObservableObject {
                         }
                     )
                 }()
+                // The current import was checked by the engine. Earlier volumes can still lose a
+                // destination match while this volume copies, including when they had no copy work.
+                let invalidatedJobIDs = try previouslyVerifiedCopies.compactMap { (previousJobID, copies) -> String? in
+                    let changedPaths = copies.changedPaths
+                    guard !changedPaths.isEmpty else { return nil }
+                    try repositories.jobRepository.withImportLock(jobID: previousJobID) {
+                        guard let job = try repositories.jobRepository.fetchJob(id: previousJobID),
+                              job.status == .imported else { return }
+                        try repositories.jobRepository.invalidateDestinationMatches(jobID: previousJobID, paths: changedPaths)
+                        try repositories.jobRepository.refreshImportTotals(
+                            jobID: previousJobID, finalStatus: .importedWithErrors,
+                            completedAt: job.completedAt, needsDestinationReview: true
+                        )
+                        try? ReportWriter().rewriteReports(jobID: previousJobID, jobRepository: repositories.jobRepository)
+                    }
+                    return previousJobID
+                }
                 let finalDestinations = SourceEjectionPolicy().resolvedDestinationVolumePaths(plans: approvedPlans)
                 let jobs = try repositories.jobRepository.listImportHistoryJobs(limit: 100)
                 let files = try repositories.jobRepository.fetchJobFiles(jobID: jobID)
@@ -3139,7 +3203,10 @@ final class AppModel: ObservableObject {
                     )
                     self.importProgress = nil
                     self.jobs = jobs
-                    self.scanBothSession?.recordImport(result, skippedBreakdown: skippedBreakdown)
+                    self.scanBothSession?.recordImport(
+                        result, skippedBreakdown: skippedBreakdown,
+                        verifiedDestinationCopies: reviewedDestinations?.existingCopies
+                    )
                     if result.failedFiles > 0 || (!isScanBothImport && self.activeCopySources?.disconnectedVolume != nil) {
                         self.jobsRequiringRescan.insert(jobID)
                     } else {
@@ -3161,6 +3228,18 @@ final class AppModel: ObservableObject {
                         }
                     } else {
                         self.statusMessage = L10n.tr("Import finished")
+                    }
+                    if !invalidatedJobIDs.isEmpty {
+                        for invalidatedJobID in invalidatedJobIDs {
+                            self.jobsRequiringRescan.insert(invalidatedJobID)
+                            self.scanBothSession?.invalidateVerifiedCopies(for: invalidatedJobID) {
+                                Self.errorMessage(for: SDImportError.reviewedDestinationChanged)
+                            }
+                        }
+                        self.finishImportAttempt(attemptID, event: .recover(hasScannedJob: true))
+                        self.returnToScanBothResults()
+                        self.showFolderAccessError { Self.errorMessage(for: SDImportError.reviewedDestinationChanged) }
+                        return
                     }
                     let finishedSuccessfully = result.failedFiles == 0
                         && self.importAttempt?.cancellationRequested == false
@@ -3929,11 +4008,11 @@ final class AppModel: ObservableObject {
         }
         guard let refreshed = scanBothSession?.sharedReview, !refreshed.queuedEntries(in: session).isEmpty else { return }
         for entry in session.entries where entry.awaitsImport {
-            guard let jobID = entry.jobID, let volume = refreshed.volumes[entry.id] else { return }
-            if volume.totals.copyFiles == 0 {
-                scanBothSession?.skipEntry(entry.id)
+            guard let jobID = entry.jobID, let confirmation = refreshed.volumes[entry.id]?.confirmation else { return }
+            if confirmation.copyFileCount == 0 {
+                scanBothSession?.resolveWithoutCopying(entry.id, verifiedDestinationCopies: confirmation.destinations.existingCopies)
             } else {
-                scanBothSession?.setConfirmation(volume.confirmation, for: jobID)
+                scanBothSession?.setConfirmation(confirmation, for: jobID)
             }
         }
         folderAccessFeedback = nil
@@ -3943,6 +4022,8 @@ final class AppModel: ObservableObject {
 
     private func loadAndValidateSharedScanBothReview(_ previous: ScanBothReview, session: ScanBothSession) -> Bool {
         guard loadSharedScanBothReview(), let refreshed = scanBothSession?.sharedReview else { return false }
+        let pendingRows = session.entries.filter(\.awaitsImport).flatMap { refreshed.volumes[$0.id]?.rows ?? [] }
+        if restoreMissingDestinationMatches(in: pendingRows) { return false }
         if refreshed.blockingMessage != nil {
             // The footer already shows this live plan error. Keeping a second copy would outlive changes to the plan.
             folderAccessFeedback = nil

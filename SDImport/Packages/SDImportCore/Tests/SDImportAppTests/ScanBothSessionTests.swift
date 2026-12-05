@@ -1206,6 +1206,63 @@ struct ScanBothSessionTests {
         }
     }
 
+    @Test("Scan Both rechecks copies on the earlier volume while the other volume imports",
+          arguments: [false, true])
+    func rechecksEarlierVolumeDuringSiblingCopy(earlierVolumeCopiesFiles: Bool) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let manager = FileManager.default
+        let removal = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        try await withScannedInlinePlans(observeCopyProgress: { progress in
+            guard progress.currentSourcePath?.hasSuffix("/Card.jpg") == true else { return }
+            removal.withLock { path in
+                guard let existing = path else { return }
+                path = nil
+                do {
+                    try FileManager.default.removeItem(at: existing)
+                } catch {
+                    Issue.record("Could not remove the previously verified copy: \(error)")
+                }
+            }
+        }, populateSources: { internalFolder, cardFolder in
+            var files = [(internalFolder, "Match.jpg"), (cardFolder, "Card.jpg")]
+            if earlierVolumeCopiesFiles { files.append((internalFolder, "Internal.jpg")) }
+            for (directory, filename) in files {
+                let url = directory.appendingPathComponent(filename)
+                try Data(filename.utf8).write(to: url)
+                try manager.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+            }
+        }) { model, session, _ in
+            let internalID = session.entries[0].id
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosOnly)
+            let internalPlan = try #require(model.scanBothSession?.sharedReview?.volumes[internalID])
+            let match = try #require(internalPlan.rows.first { $0.filename == "Match.jpg" })
+            let destination = URL(fileURLWithPath: try #require(match.destinationPath))
+            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.copyItem(atPath: match.sourcePath, toPath: destination.path)
+            try manager.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+            model.updateSharedScanBothReview(\.mediaSelection, to: .photosOnly)
+            let reviewed = try #require(model.scanBothSession?.sharedReview?.volumes[internalID])
+            try #require(reviewed.rows.first { $0.filename == "Match.jpg" }?.disposition == .alreadyExists)
+            #expect(reviewed.totals.copyFiles == (earlierVolumeCopiesFiles ? 1 : 0))
+            removal.withLock { $0 = destination }
+
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+
+            #expect(!manager.fileExists(atPath: destination.path))
+            let batch = try #require(model.scanBothSession)
+            let interrupted = batch.entries[0]
+            #expect(interrupted.awaitsImport)
+            #expect(model.needsRescan(try #require(interrupted.jobID)))
+            #expect(interrupted.copyInterruption == L10n.tr("The import plan changed. Review it before copying."))
+            #expect(interrupted.skippedBreakdown == nil)
+            #expect(interrupted.result?.importedFiles == (earlierVolumeCopiesFiles ? 1 : nil))
+            #expect(batch.entries[1].result?.importedFiles == 1)
+            #expect(!batch.allowsEjection)
+            #expect(model.importUIPhase == .review)
+        }
+    }
+
     @Test("Unchecking a destination match leaves only the chosen dates and files in Scan Both")
     func excludesDestinationMatchFromSharedImport() async throws {
         let first = Date(timeIntervalSince1970: 1_700_000_000)

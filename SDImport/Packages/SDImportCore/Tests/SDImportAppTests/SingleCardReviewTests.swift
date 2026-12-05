@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SDImportCommerce
 import SDImportCore
 import Testing
@@ -7,9 +8,13 @@ import Testing
 
 @MainActor
 struct SingleCardReviewTests {
+    enum DuplicateRemoval: CaseIterable {
+        case never, beforeCheckbox, afterCheckbox
+    }
+
     @Test("Editing an unrelated checkbox preserves destination matches and requires review if they disappear",
-          arguments: [false, true])
-    func preservesDestinationMatchAfterEditingAnotherFile(duplicateDisappears: Bool) async throws {
+          arguments: DuplicateRemoval.allCases)
+    func preservesDestinationMatchAfterEditingAnotherFile(removal: DuplicateRemoval) async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         let fixture = try SingleCardReviewFixture(files: [
             ("Match.jpg", date), ("Keep.jpg", date), ("LeaveOut.jpg", date)
@@ -28,20 +33,21 @@ struct SingleCardReviewTests {
         try #require(duplicate.disposition == .alreadyExists)
 
         let unchecked = try #require(model.previewRows.first { $0.filename == "LeaveOut.jpg" })
+        if removal == .beforeCheckbox { try manager.removeItem(at: existingCopy) }
         model.changeImportFileSelection([unchecked.id], change: .exclude)
-        #expect(model.previewRows.first { $0.id == duplicate.id }?.disposition == .alreadyExists)
+        if removal != .beforeCheckbox {
+            #expect(model.previewRows.first { $0.id == duplicate.id }?.disposition == .alreadyExists)
+        }
         #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Keep.jpg"])
 
-        if duplicateDisappears { try manager.removeItem(at: existingCopy) }
+        if removal == .afterCheckbox { try manager.removeItem(at: existingCopy) }
         model.importCurrentJob()
         try await fixture.waitForWork()
-        if duplicateDisappears {
+        if removal != .never {
             #expect(model.currentImportReceipt == nil)
             #expect(model.folderAccessFeedback?.text == L10n.tr("The import plan changed. Review it before copying."))
             let missing = try #require(model.previewRows.first { $0.id == duplicate.id })
-            #expect(missing.disposition == .excluded)
-            #expect(missing.canChooseForCopy)
-            model.changeImportFileSelection([duplicate.id], change: .include)
+            #expect(missing.willCopy)
             model.importCurrentJob()
             try await fixture.waitForWork()
             let receipt = try #require(model.currentImportReceipt)
@@ -53,6 +59,50 @@ struct SingleCardReviewTests {
             #expect(skipped.alreadyPresent == 1)
             #expect(skipped.leftOutBySelection == 1)
         }
+    }
+
+    @Test("A verified duplicate that disappears during copy is absent from the receipt")
+    func rechecksDestinationMatchDuringCopy() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let removal = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(
+            files: [("Match.jpg", date), ("Keep.jpg", date), ("LeaveOut.jpg", date)],
+            observeCopyProgress: { progress in
+                guard progress.currentSourcePath?.hasSuffix("/Keep.jpg") == true else { return }
+                removal.withLock { path in
+                    guard let existing = path else { return }
+                    path = nil
+                    do {
+                        try FileManager.default.removeItem(at: existing)
+                    } catch {
+                        Issue.record("Could not remove the previously verified copy: \(error)")
+                    }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        let match = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        let destination = URL(fileURLWithPath: try #require(match.destinationPath))
+        let manager = FileManager.default
+        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.copyItem(atPath: match.sourcePath, toPath: destination.path)
+        try manager.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+        try await fixture.scan()
+        try #require(model.previewRows.first { $0.filename == "Match.jpg" }?.disposition == .alreadyExists)
+        let unwanted = try #require(model.previewRows.first { $0.filename == "LeaveOut.jpg" })
+        model.changeImportFileSelection([unwanted.id], change: .exclude)
+        removal.withLock { $0 = destination }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        #expect(!manager.fileExists(atPath: destination.path))
+        #expect(model.currentImportReceipt == nil)
+        #expect(model.folderAccessFeedback?.text == L10n.tr("The import plan changed. Review it before copying."))
+        #expect(model.selectedJobFiles.filter { $0.copyStatus == .copied }.map(\.filename) == ["Keep.jpg"])
+        #expect(ImportReceiptTotals(files: model.selectedJobFiles).skippedBreakdown.alreadyPresent == 0)
     }
 
     @Test("An unavailable separate destination blocks only the media it would receive",
@@ -510,7 +560,10 @@ struct SingleCardReviewFixture {
     let model: AppModel
     let purchaseManager: PurchaseManager
 
-    init(files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder) throws {
+    init(
+        files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder,
+        observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
+    ) throws {
         let manager = FileManager.default
         root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let card = root.appendingPathComponent("Card", isDirectory: true)
@@ -519,7 +572,10 @@ struct SingleCardReviewFixture {
         suite = suiteName
         defaults = try #require(UserDefaults(suiteName: suiteName))
         purchaseManager = PurchaseManager(distribution: .direct, startsStoreTask: false)
-        model = AppModel(purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false)
+        model = AppModel(
+            purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false,
+            observeCopyProgress: observeCopyProgress
+        )
         do {
             try manager.createDirectory(at: card, withIntermediateDirectories: true)
             try manager.createDirectory(at: destination, withIntermediateDirectories: true)
