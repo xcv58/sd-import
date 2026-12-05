@@ -80,6 +80,36 @@ struct SingleCardReviewTests {
         }
     }
 
+    @Test("Sony thumbnails copy only when camera support files are included", arguments: [false, true])
+    func sonyThumbnailSupportFiles(optIn: Bool) async throws {
+        let video = "C0001.MP4"
+        let thumbnail = "C0001T01.JPG"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [
+            ("PRIVATE/M4ROOT/CLIP/\(video)", date),
+            ("PRIVATE/M4ROOT/THMBNL/\(thumbnail)", date)
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        #expect(model.importMediaSelection == .videosOnly)
+        #expect(model.previewSupportFileCount == 1)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == [video])
+
+        if optIn {
+            model.includesCameraSupportFiles = true
+            #expect(model.previewRows.first { $0.filename == thumbnail }?.disposition == .supportFile)
+        }
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+
+        let receipt = try #require(model.currentImportReceipt)
+        let copied = receipt.files.filter { $0.copyStatus == .copied }
+        let expected: Set<String> = optIn ? [video, thumbnail] : [video]
+        #expect(Set(copied.map(\.filename)) == expected)
+        #expect(receipt.result.failedFiles == 0)
+    }
+
     @Test("Selecting either member of a RAW and JPEG pair applies to both copies")
     func copiesRawAndJPEGAsAPair() async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -99,6 +129,52 @@ struct SingleCardReviewTests {
 
         let receipt = try #require(model.currentImportReceipt)
         #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == ["Pair.jpg", "Pair.dng"])
+    }
+
+    @Test("Pair choices honor explicit JPEG re-import and preserve an existing destination copy", arguments: [false, true])
+    func reimportsOnlyMissingMemberAfterClearingPair(priorCopyMissing: Bool) async throws {
+        let jpeg = "Pair.jpg"
+        let raw = "Pair.dng"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [(jpeg, date)])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let firstCopyPath = try #require(model.currentImportReceipt?.files.first?.finalDestinationPath)
+        if priorCopyMissing {
+            try FileManager.default.removeItem(atPath: firstCopyPath)
+        }
+        let rawURL = URL(fileURLWithPath: model.cardPath).appendingPathComponent(raw)
+        try Data(raw.utf8).write(to: rawURL)
+        try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: rawURL.path)
+        try await fixture.scan()
+
+        let knownJPEG = try #require(model.previewRows.first { $0.filename == jpeg })
+        let newRAW = try #require(model.previewRows.first { $0.filename == raw })
+        try #require(knownJPEG.disposition == .known(.localLedger))
+        try #require(newRAW.willCopy)
+        model.changeImportFileSelection([newRAW.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        model.setReimportSelection([knownJPEG.id], requested: true)
+        try await fixture.waitForWork()
+
+        let jpegPlan = try #require(model.previewRows.first { $0.id == knownJPEG.id })
+        #expect(jpegPlan.reimportRequested)
+        #expect(model.previewRows.first { $0.id == newRAW.id }?.isExcludedByFileSelection == true)
+        if priorCopyMissing {
+            try #require(jpegPlan.willCopy, "Re-import must queue the missing JPEG even after the RAW was left out")
+        } else {
+            try #require(jpegPlan.disposition == .alreadyExists)
+            model.changeImportFileSelection([newRAW.id], change: .include)
+        }
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        #expect(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename) == [priorCopyMissing ? jpeg : raw])
+        #expect(try Data(contentsOf: URL(fileURLWithPath: firstCopyPath)) == Data(jpeg.utf8))
     }
 
     @Test("Date and file choices determine exactly which files are copied")
@@ -232,6 +308,7 @@ struct SingleCardReviewFixture {
             try manager.createDirectory(at: destination, withIntermediateDirectories: true)
             for (name, date) in files {
                 let url = card.appendingPathComponent(name)
+                try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(name.utf8).write(to: url)
                 try manager.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: url.path)
             }

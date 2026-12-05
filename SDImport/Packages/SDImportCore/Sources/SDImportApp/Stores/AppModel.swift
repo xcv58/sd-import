@@ -2833,7 +2833,7 @@ final class AppModel: ObservableObject {
         let selected = rows.filter { requested.contains($0.id) && $0.canChooseForCopy }
         let groups = Set(selected.compactMap(\.copySelectionGroupKey))
         var ids = Set(selected.map(\.id))
-        for row in rows {
+        for row in rows where row.canChooseForCopy || row.visualGroupKind == .insta360Clip {
             if let group = row.copySelectionGroupKey, groups.contains(group) { ids.insert(row.id) }
         }
         return ids

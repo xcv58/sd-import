@@ -91,19 +91,24 @@ public struct SidecarAssociator: Sendable {
         var matches: [String: JobFileRecord] = [:]
         for jpeg in candidates where !pairedPhotos.contains(jpeg.sourcePath) {
             let directory = normalizedDirectory(jpeg)
-            let sameStem = videosByStem[associationStem(jpeg)] ?? []
+            let stem = associationStem(jpeg)
+            let sameStem = videosByStem[stem, default: []]
             let sameDirectory = sameStem.filter { normalizedDirectory($0) == directory }
             if sameDirectory.count == 1 {
                 matches[jpeg.sourcePath] = sameDirectory[0]
             } else if sameDirectory.isEmpty {
-                // Sony writes JPG previews in M4ROOT/THMBNL alongside M4ROOT/CLIP.
+                // Sony writes THMBNL/C0001T01.JPG for CLIP/C0001.MP4 under M4ROOT.
                 let previewFolder = URL(fileURLWithPath: directory)
                 let cameraFolder = previewFolder.deletingLastPathComponent()
                 guard previewFolder.lastPathComponent == "thmbnl", cameraFolder.lastPathComponent == "m4root" else {
                     continue
                 }
                 let clipFolder = cameraFolder.appendingPathComponent("clip").path
-                let siblingClips = sameStem.filter { normalizedDirectory($0) == clipFolder }
+                let thumbnailSuffix = "t01"
+                let clipStems = stem.hasSuffix(thumbnailSuffix)
+                    ? [stem, String(stem.dropLast(thumbnailSuffix.count))] : [stem]
+                let siblingClips = clipStems.flatMap { videosByStem[$0, default: []] }
+                    .filter { normalizedDirectory($0) == clipFolder }
                 if siblingClips.count == 1 { matches[jpeg.sourcePath] = siblingClips[0] }
             }
         }
