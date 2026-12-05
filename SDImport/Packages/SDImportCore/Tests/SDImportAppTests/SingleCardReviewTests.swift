@@ -260,6 +260,7 @@ struct SingleCardReviewTests {
         try await fixture.scan()
 
         let existing = try #require(model.previewRows.first { $0.filename == "Existing.jpg" })
+        let unwanted = try #require(model.previewRows.first { $0.filename == "Unwanted.jpg" })
         try #require(existing.disposition == .alreadyExists)
         let choices = Set(model.previewRows.filter(\.canChooseForCopy).map(\.id))
         try #require(choices.count == 1)
@@ -274,7 +275,41 @@ struct SingleCardReviewTests {
         #expect(model.previewTotals.copyFiles == 0)
         model.changeImportFileSelection([existing.id], change: .toggle)
         #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Existing.jpg"])
+        model.changeImportFileSelection([unwanted.id], change: .toggle)
+        #expect(model.previewRows.first { $0.id == existing.id }?.disposition == .alreadyExists)
+        model.changeImportFileSelection([unwanted.id], change: .toggle)
+        #expect(model.previewRows.filter(\.willCopy).map(\.filename) == ["Existing.jpg"])
         #expect(FileManager.default.fileExists(atPath: originalDestination.path))
+    }
+
+    @Test("Clearing One Shoot leaves an already-present Insta360 recording out of the queue")
+    func clearingOneShootDoesNotQueueDestinationMatchForRecording() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let lenses = ["VID_20231114_221320_00_001.insv", "VID_20231114_221320_10_001.insv"]
+        let fixture = try SingleCardReviewFixture(files: lenses.map { ($0, first) } + [
+            ("Later.mp4", first.addingTimeInterval(300_000))
+        ])
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        for row in model.previewRows where lenses.contains(row.filename) {
+            let target = URL(fileURLWithPath: try #require(row.destinationPath))
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: row.sourcePath), to: target)
+            try FileManager.default.setAttributes([.modificationDate: first], ofItemAtPath: target.path)
+        }
+        try await fixture.scan()
+
+        let recording = model.previewRows.filter { lenses.contains($0.filename) }
+        try #require(recording.count == 2 && recording.allSatisfy { $0.disposition == .alreadyExists })
+        let eligible = model.previewRows.filter(\.canChooseForCopy)
+        try #require(eligible.map(\.filename) == ["Later.mp4"])
+        model.changeImportFileSelection(Set(eligible.map(\.id)), change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        #expect(!model.canImportPlannedFiles)
+
+        model.changeImportFileSelection([recording[0].id], change: .toggle)
+        #expect(Set(model.previewRows.filter(\.willCopy).map(\.filename)) == Set(lenses))
     }
 
     @Test("Switching media types uses the selected files' dates for the One Shoot folder",

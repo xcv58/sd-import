@@ -1148,6 +1148,13 @@ struct ScanBothSessionTests {
             let after = try #require(model.scanBothSession?.sharedReview)
             #expect(after.volumes[internalID]?.rows.first?.isExcludedByFileSelection == true)
             #expect(after.volumes[cardID]?.rows.first?.isExcludedByFileSelection == true)
+            model.changeImportFileSelection([planned.id], change: .toggle)
+            #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first?.willCopy == true)
+            model.changeImportFileSelection([unwanted.id], change: .toggle)
+            #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first?.disposition == .alreadyExists)
+            model.changeImportFileSelection([unwanted.id], change: .toggle)
+            #expect(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first?.willCopy == true)
+            #expect(model.scanBothSession?.sharedReview?.volumes[cardID]?.rows.first?.isExcludedByFileSelection == true)
             #expect(FileManager.default.fileExists(atPath: originalDestination.path))
         }
     }
