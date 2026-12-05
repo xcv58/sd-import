@@ -431,8 +431,9 @@ struct ImportPreviewRow: Identifiable, Hashable {
     var isIncludedByFileSelection: Bool = false
 
     var canChooseForCopy: Bool {
-        if willCopy || isExcludedByFileSelection { return true }
+        if willCopy { return true }
         switch disposition {
+        case .excluded: return isExcludedByFileSelection
         case .alreadyExists: return isIncludedByFileSelection
         case .filenameConflict, .noDestination: return true
         case .notReady: return mediaKind != .unsupported || visualGroupKind == .insta360Clip
@@ -2898,13 +2899,21 @@ final class AppModel: ObservableObject {
         let recordings = Set(rows.compactMap { row in
             fileIDs.contains(row.id) && row.visualGroupKind == .insta360Clip ? row.visualGroupID : nil
         })
-        let selectedIDs = Set(rows.compactMap { row -> Int64? in
-            guard requested ? row.canReimport : row.canSkipReimport else { return nil }
+        let selectedRows = rows.filter { row in
+            guard requested ? row.canReimport : row.canSkipReimport else { return false }
             let selectedRecording = row.visualGroupKind == .insta360Clip
                 && row.visualGroupID.map(recordings.contains) == true
-            return fileIDs.contains(row.id) || selectedRecording ? row.id : nil
+            return fileIDs.contains(row.id) || selectedRecording
+        }
+        guard !selectedRows.isEmpty else { return }
+        let selectedIDs = Set(selectedRows.map(\.id))
+        let selectedRecordings = Set(selectedRows.compactMap { row in
+            row.visualGroupKind == .insta360Clip ? row.visualGroupID : nil
         })
-        guard !selectedIDs.isEmpty else { return }
+        // Restore copy selection for every lens while limiting history overrides to eligible rows.
+        let reselectedCopyIDs = selectedIDs.union(rows.lazy.filter { row in
+            row.visualGroupKind == .insta360Clip && row.visualGroupID.map(selectedRecordings.contains) == true
+        }.map(\.id))
 
         let cancellation = ReimportSelectionCancellation()
         reimportSelectionCancellation = cancellation
@@ -2929,14 +2938,14 @@ final class AppModel: ObservableObject {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
                     if volumeID != nil {
                         if requested {
-                            self.scanBothSession?.sharedReview?.fileSelection.setIncluded(true, fileIDs: selectedIDs)
+                            self.scanBothSession?.sharedReview?.fileSelection.setIncluded(true, fileIDs: reselectedCopyIDs)
                         }
                         self.loadSharedScanBothReview()
                         if self.selectedJobID == jobID { self.selectedJobFiles = files }
                         self.finishImportAttempt(attemptID, event: .endAuxiliaryOperation)
                         return
                     }
-                    if requested { self.importFileSelection.setIncluded(true, fileIDs: selectedIDs) }
+                    if requested { self.importFileSelection.setIncluded(true, fileIDs: reselectedCopyIDs) }
                     self.refreshScanBothReviewHistory(files: files)
                     self.currentPreviewFiles = files
                     if self.selectedJobID == jobID {

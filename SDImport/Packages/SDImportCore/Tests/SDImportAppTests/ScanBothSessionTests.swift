@@ -1159,6 +1159,104 @@ struct ScanBothSessionTests {
         }
     }
 
+    @Test("Unchecking a destination match leaves only the chosen dates and files in Scan Both")
+    func excludesDestinationMatchFromSharedImport() async throws {
+        let first = Date(timeIntervalSince1970: 1_700_000_000)
+        let later = first.addingTimeInterval(300_000)
+        let manager = FileManager.default
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            for (folder, name, date) in [(internalFolder, "Existing.jpg", first), (cardFolder, "Keep.jpg", later)] {
+                let url = folder.appendingPathComponent(name)
+                try Data(name.utf8).write(to: url)
+                try manager.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: url.path)
+            }
+        }) { model, session, _ in
+            let internalID = session.entries[0].id
+            let cardID = session.entries[1].id
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let existing = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
+            model.changeImportFileSelection([existing.id], change: .include)
+            let destination = URL(fileURLWithPath: try #require(existing.destinationPath))
+            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.copyItem(at: URL(fileURLWithPath: existing.sourcePath), to: destination)
+            try manager.setAttributes([.modificationDate: first], ofItemAtPath: destination.path)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .oneShootFolder)
+            let matched = try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first)
+            try #require(matched.disposition == .alreadyExists && matched.canChooseForCopy)
+
+            model.changeImportFileSelection([existing.id], change: .exclude)
+            let review = try #require(model.scanBothSession?.sharedReview)
+            let unchecked = try #require(review.volumes[internalID]?.rows.first)
+            let keep = try #require(review.volumes[cardID]?.rows.first)
+            #expect(unchecked.isExcludedByFileSelection && unchecked.canChooseForCopy)
+            #expect(review.sessions.map(\.date) == [keep.date])
+
+            try manager.removeItem(atPath: existing.sourcePath)
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            let keepPath = try #require(keep.destinationPath)
+            #expect(manager.fileExists(atPath: keepPath))
+            #expect(try Data(contentsOf: destination) == Data("Existing.jpg".utf8))
+        }
+    }
+
+    @Test("Scan Both restores a cleared Insta360 recording only when asked to re-import it")
+    func reimportsClearedSharedInsta360Recording() async throws {
+        let first = "VID_20231114_221320_00_001.insv"
+        let second = "VID_20231114_221320_10_001.insv"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let manager = FileManager.default
+        func write(_ name: String, in folder: URL) throws {
+            let file = folder.appendingPathComponent(name)
+            try Data(name.utf8).write(to: file)
+            try manager.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: file.path)
+        }
+        try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in
+            try write(first, in: internalFolder)
+            try write("Card.jpg", in: cardFolder)
+        }) { model, session, _ in
+            let internalID = session.entries[0].id
+            let cardID = session.entries[1].id
+            model.updateSharedScanBothReview(\.folderGrouping, to: .byDay)
+            model.skipScanBothImport(cardID)
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            try #require(model.scanBothSession?.entries[0].result?.importedFiles == 1)
+
+            let internalFolder = session.entries[0].volume.mountURL
+            try write(second, in: internalFolder)
+            try write("Keep.jpg", in: internalFolder)
+            model.beginScanBoth(session)
+            try await waitForImport(model)
+            model.updateSharedScanBothReview(\.folderGrouping, to: .byDay)
+            model.skipScanBothImport(cardID)
+            @MainActor func row(_ filename: String) throws -> ImportPreviewRow {
+                try #require(model.scanBothSession?.sharedReview?.volumes[internalID]?.rows.first { $0.filename == filename })
+            }
+
+            let partner = try row(second)
+            model.changeImportFileSelection([partner.id], change: .exclude)
+            let known = try row(first)
+            try #require(known.canReimport)
+            model.setReimportSelection([known.id], requested: true, volumeID: internalID)
+            try await waitForImport(model)
+            #expect(try row(first).disposition == .alreadyExists)
+            #expect(try row(second).willCopy)
+
+            model.setReimportSelection([known.id], requested: false, volumeID: internalID)
+            try await waitForImport(model)
+            model.changeImportFileSelection([partner.id], change: .exclude)
+            try #require(try row(first).isExcludedByFileSelection)
+            let kept = try row("Keep.jpg")
+            let keptPath = try #require(kept.destinationPath)
+            try manager.removeItem(atPath: known.sourcePath)
+            model.startSharedScanBothImports()
+            try await waitForImport(model)
+            #expect(model.scanBothSession?.entries[0].result?.importedFiles == 1)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: keptPath)) == Data("Keep.jpg".utf8))
+        }
+    }
+
     @Test("Scan Both Videos uses footage folders and copies optional camera support files only after opt-in")
     func sharedVideoSupportFiles() async throws {
         try await withScannedInlinePlans(populateSources: { internalFolder, cardFolder in

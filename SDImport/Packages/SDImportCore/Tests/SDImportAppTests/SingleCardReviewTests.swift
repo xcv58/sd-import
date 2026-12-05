@@ -183,6 +183,50 @@ struct SingleCardReviewTests {
         #expect(try Data(contentsOf: URL(fileURLWithPath: firstCopyPath)) == Data(jpeg.utf8))
     }
 
+    @Test("Re-importing an Insta360 lens restores the whole recording after clearing it", arguments: [false, true])
+    func reimportsClearedInsta360Recording(priorCopyMissing: Bool) async throws {
+        let firstLens = "VID_20231114_221320_00_001.insv"
+        let secondLens = "VID_20231114_221320_10_001.insv"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let fixture = try SingleCardReviewFixture(files: [(firstLens, date)], folderGrouping: .byDay)
+        defer { fixture.cleanUp() }
+        try await fixture.scan()
+        let model = fixture.model
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let firstCopyPath = try #require(model.currentImportReceipt?.files.first?.finalDestinationPath)
+        if priorCopyMissing {
+            try FileManager.default.removeItem(atPath: firstCopyPath)
+        }
+        let secondLensURL = URL(fileURLWithPath: model.cardPath).appendingPathComponent(secondLens)
+        try Data(secondLens.utf8).write(to: secondLensURL)
+        try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: secondLensURL.path)
+        try await fixture.scan()
+
+        let newLens = try #require(model.previewRows.first { $0.filename == secondLens })
+        try #require(newLens.willCopy)
+        model.changeImportFileSelection([newLens.id], change: .exclude)
+        #expect(model.previewTotals.copyFiles == 0)
+        let knownLens = try #require(model.previewRows.first { $0.filename == firstLens })
+        try #require(knownLens.canReimport)
+        model.setReimportSelection([knownLens.id], requested: true)
+        try await fixture.waitForWork()
+
+        let restored = try #require(model.previewRows.first { $0.id == knownLens.id })
+        #expect(restored.reimportRequested)
+        #expect(restored.disposition == (priorCopyMissing ? .copy : .alreadyExists))
+        let partner = try #require(model.previewRows.first { $0.id == newLens.id })
+        try #require(partner.willCopy)
+        #expect(!partner.reimportRequested)
+
+        model.importCurrentJob()
+        try await fixture.waitForWork()
+        let receipt = try #require(model.currentImportReceipt)
+        let expectedFiles: Set<String> = priorCopyMissing ? [firstLens, secondLens] : [secondLens]
+        #expect(Set(receipt.files.filter { $0.copyStatus == .copied }.map(\.filename)) == expectedFiles)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: firstCopyPath)) == Data(firstLens.utf8))
+    }
+
     @Test("Date and file choices determine exactly which files are copied")
     func copiesOnlyTheChosenFiles() async throws {
         let first = Date(timeIntervalSince1970: 1_700_000_000)

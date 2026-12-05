@@ -374,7 +374,9 @@ public struct ImportPlanBuilder: Sendable {
 
         let knownSource: KnownFileSource?
         let historyMatched: Bool
-        switch refreshedHistoryMatch {
+        // Use the scan's history label for unchecked files. They do not need to be revalidated.
+        let historyMatch = excludedByFileSelection ? nil : refreshedHistoryMatch
+        switch historyMatch {
         case .known(let source) where source != .portableLedger || file.portableReceiptOverride != true:
             knownSource = source
             historyMatched = true
@@ -387,24 +389,28 @@ public struct ImportPlanBuilder: Sendable {
         }
         let recovery = insta360Recovery?.recording(for: file.sourcePath)
         let knownFromImportHistory = recovery == nil && historyMatched && file.reimportRequested != true
-        if knownFromImportHistory && !isInsta360RecordingFile {
+        // Keep the re-import action available on unchecked files with an import history.
+        if knownFromImportHistory && (!isInsta360RecordingFile || excludedByFileSelection) {
+            let destinationDirectory = excludedByFileSelection ? nil : file.destinationDirectory
+            let destinationPath = excludedByFileSelection ? nil : file.plannedDestinationPath
             return ImportFilePlan(
                 update: JobFilePlanUpdate(
                     id: id,
                     decision: .known,
-                    destinationDirectory: file.destinationDirectory,
-                    plannedDestinationPath: file.plannedDestinationPath,
+                    destinationDirectory: destinationDirectory,
+                    plannedDestinationPath: destinationPath,
                     copyStatus: .skipped,
-                    error: nil,
+                    error: excludedByFileSelection ? ImportPlanExclusion.fileSelection.rawValue : nil,
                     knownSource: knownSource
                 ),
                 willCopy: false,
                 disposition: .known(knownSource),
-                destinationPath: file.plannedDestinationPath
+                destinationPath: destinationPath,
+                isExcludedByFileSelection: excludedByFileSelection
             )
         }
 
-        if excludedByFileSelection, recovery != nil {
+        if excludedByFileSelection {
             return Self.excludedPlan(file: file, id: id, byFileSelection: true)
         }
 
@@ -437,7 +443,6 @@ public struct ImportPlanBuilder: Sendable {
             relativePath: file.relativePath,
             volumeName: volumeName
         ) else {
-            if excludedByFileSelection { return Self.excludedPlan(file: file, id: id, byFileSelection: true) }
             return ImportFilePlan(
                 update: JobFilePlanUpdate(
                     id: id,
@@ -489,7 +494,6 @@ public struct ImportPlanBuilder: Sendable {
             preservesProprietaryFilename: isInsta360RecordingFile || Insta360ClipDetector.isProprietaryRecordingFile(file),
             isSupportFile: isFootageSupportFile || isInsta360Proxy,
             isInsta360RescanMember: recovery != nil,
-            excludedByFileSelection: excludedByFileSelection,
             reservedDestinationPaths: &reservedDestinationPaths
         )
     }
@@ -515,7 +519,6 @@ public struct ImportPlanBuilder: Sendable {
         preservesProprietaryFilename: Bool,
         isSupportFile: Bool,
         isInsta360RescanMember: Bool = false,
-        excludedByFileSelection: Bool = false,
         candidateAlreadyReserved: Bool = false,
         suffixBase: URL? = nil,
         reservedDestinationPaths: inout Set<String>
@@ -551,8 +554,6 @@ public struct ImportPlanBuilder: Sendable {
                 destinationPath: matchedURL.path,
                 isInsta360RescanMember: isInsta360RescanMember
             )
-        case _ where excludedByFileSelection:
-            return excludedPlan(file: file, id: id, byFileSelection: true)
         case .blocked:
             return filenameConflictPlan(file: file, destinationPath: destinationURL.path)
         case .copy(let resolvedURL):
