@@ -20,6 +20,20 @@ are retained for reference.
 - Release mode: Manual release after approval
 - Copyright: `2026 Jenny Media LLC`
 
+## Version 1.3 macOS draft
+
+Primary localization: English (U.S.). Release mode: manual after approval.
+
+### What’s New
+
+- Choose individual photos and videos or select an entire date. Collapse date groups in List or Grid to move through large cards faster.
+- Press Space after selecting a photo or video to open Quick Look in List or Grid.
+- When a supported camera has two visible volumes, choose Scan Both or scan either volume directly from the source screen.
+- The Import Plan updates as you change your selection. Date folder names are still editable there.
+- RAW and JPEG pairs stay together. Import receipts distinguish files you left out from files already copied.
+- Single-card video imports can include optional camera support files. One Shoot updates the destination date range when you switch media types.
+- Cancelling safely cleans up unfinished copies and keeps completed files. History identifies retained files and helps you restore folder access when rescanning.
+
 ## Lifetime In-App Purchase
 
 These values intentionally match
