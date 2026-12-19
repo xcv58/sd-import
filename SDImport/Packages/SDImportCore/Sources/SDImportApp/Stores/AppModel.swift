@@ -778,6 +778,8 @@ final class AppModel: ObservableObject {
     @Published var destinationLayout: ImportDestinationLayout
     @Published var folderGrouping: ImportFolderGrouping
     @Published var importDefaults: ImportDefaults
+    // Settings binds its text fields directly to importDefaults, before validation.
+    private var savedImportDefaults: ImportDefaults?
     @Published var themePreference: AppThemePreference
     @Published var mediaContentProfile: MediaContentProfile?
     @Published var photoPairSummary: PhotoPairSummary?
@@ -1295,6 +1297,7 @@ final class AppModel: ObservableObject {
             if clearUnauthorizedAppStoreDestinationDefaults() {
                 _ = savePreferences()
             }
+            savedImportDefaults = importDefaults
             recoverInterruptedImports(databaseURL: databaseURL)
             refreshAvailableSourceVolumes()
             validatePaths()
@@ -1352,6 +1355,7 @@ final class AppModel: ObservableObject {
     func savePreferences(
         refreshFolderBookmarks: Bool = false,
         folderBookmarkPurposes: Set<BookmarkPurpose>? = nil,
+        selectedDestination: BookmarkPurpose? = nil,
         persistAutoPromptPreference: Bool = false
     ) -> Bool {
         settingsFeedback = nil
@@ -1366,13 +1370,18 @@ final class AppModel: ObservableObject {
                 return false
             }
         }
+        // An unrelated preference save must not commit pending or rejected folder edits.
+        var importDefaults = self.importDefaults
+        if AppDistribution.current == .macAppStore, !refreshFolderBookmarks, let savedImportDefaults {
+            if selectedDestination != .photos { importDefaults.photosPath = savedImportDefaults.photosPath }
+            if selectedDestination != .videos { importDefaults.videosPath = savedImportDefaults.videosPath }
+        }
         do {
+            let configuration = currentConfiguration(using: importDefaults)
             if persistAutoPromptPreference {
-                try settingsRepository?.saveConfiguration(currentConfiguration())
+                try settingsRepository?.saveConfiguration(configuration)
             } else {
-                try settingsRepository?.saveConfigurationPreservingAutoPromptPreference(
-                    currentConfiguration()
-                )
+                try settingsRepository?.saveConfigurationPreservingAutoPromptPreference(configuration)
             }
         } catch {
             setLocalizedStatusMessage { L10n.tr("Could not save settings: \(Self.errorMessage(for: error))") }
@@ -1398,10 +1407,6 @@ final class AppModel: ObservableObject {
         defaults.set(importDefaults.folderGrouping.rawValue, forKey: DefaultsKeys.folderGrouping)
         defaults.set(themePreference.rawValue, forKey: DefaultsKeys.themePreference)
 
-        guard !bookmarkPurposes.isEmpty else {
-            return true
-        }
-
         do {
             for purpose in bookmarkPurposes {
                 try saveFolderBookmark(purpose, path: folderPath(for: purpose))
@@ -1413,6 +1418,7 @@ final class AppModel: ObservableObject {
             setSettingsFeedbackFromStatus(role: .error)
             return AppDistribution.current != .macAppStore
         }
+        savedImportDefaults = importDefaults
         return true
     }
 
@@ -1550,7 +1556,7 @@ final class AppModel: ObservableObject {
         }
         importDefaults.photosPath = url.path
         defaultDestinationPathDidChange()
-        savePreferences()
+        savePreferences(selectedDestination: .photos)
     }
 
     func chooseDefaultVideosFolder() {
@@ -1562,7 +1568,7 @@ final class AppModel: ObservableObject {
         }
         importDefaults.videosPath = url.path
         defaultDestinationPathDidChange()
-        savePreferences()
+        savePreferences(selectedDestination: .videos)
     }
 
     func refreshAvailableSourceVolumes(
@@ -2011,6 +2017,26 @@ final class AppModel: ObservableObject {
     }
 
 #if SDIMPORT_MAC_APP_STORE
+    func cliDestinationPermissions(forPreparation: Bool) -> (photos: Bool, videos: Bool) {
+        guard forPreparation else {
+            return (photosValidation.isUsable && !destinationNeedsAccess(photosValidation),
+                    videosValidation.isUsable && !destinationNeedsAccess(videosValidation))
+        }
+        guard let savedImportDefaults, savedImportDefaults == importDefaults else { return (false, false) }
+        // A completed job can still hold one-time grants. Check the bookmarks that
+        // prepare will restore without releasing any access used by the live review.
+        var access = [BookmarkPurpose.photos, .videos].compactMap {
+            try? bookmarkStore?.beginAccess(purpose: $0, staleBookmarkHandling: .requireNewSelection)
+        }
+        if let source = folderAccesses[.source] { access.append(source) }
+        func usable(_ path: String) -> Bool {
+            let validation = PathValidator().validate(path: path, purpose: .destination)
+            let url = URL(fileURLWithPath: validation.expandedPath, isDirectory: true)
+            return validation.isUsable && access.contains { $0.isActive && Self.isSameOrDescendant(url, of: $0.url) }
+        }
+        return (usable(savedImportDefaults.photosPath), usable(savedImportDefaults.videosPath))
+    }
+
     func cliFolderAccesses(verifying jobID: String?) -> [SecurityScopedResourceAccess] {
         var access = Array(folderAccesses.values)
         // A retry can finish a recording in a one-time folder outside the saved library.
@@ -2029,6 +2055,7 @@ final class AppModel: ObservableObject {
     // No panels, mount selection, or permission prompts from an unattended request.
     func prepareFromCLI(retrying job: ImportJob?) -> String? {
         guard cliWorkspaceAvailable, !isWorking, !isEjectingSource, let databaseURL,
+              importDefaults == savedImportDefaults,
               !portableImportReceiptsEnabled, sourceValidation.isUsable, !sourceNeedsAccess else { return nil }
         let path = sourceValidation.expandedPath
         var recovery: RescanContext?
@@ -6390,7 +6417,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func currentConfiguration() -> AppConfiguration {
+    private func currentConfiguration(using savedDefaults: ImportDefaults? = nil) -> AppConfiguration {
+        let importDefaults = savedDefaults ?? self.importDefaults
         let validator = PathValidator()
         let defaultPhotosValidation = validator.validate(
             path: importDefaults.photosPath,

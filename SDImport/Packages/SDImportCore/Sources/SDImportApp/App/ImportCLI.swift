@@ -164,6 +164,20 @@ enum CLICommand: String, CaseIterable {
         return result
     }
 
+    private func canPrepare(_ model: AppModel, retrying retry: ImportJob? = nil) -> Bool {
+        switch model.importUIPhase {
+        case .source: return true
+        case .review:
+            return retry == nil && model.currentSummary?.jobID == accepted?.jobID && model.canRefreshDuplicateReview
+        case .cancelled where retry == nil && model.canRestartCancelledPreparation(jobID: accepted?.jobID):
+            return true
+        case .failed, .cancelled, .completed:
+            return model.currentSummary == nil || model.currentSummary?.jobID == retry?.id
+                || model.currentResult?.failedFiles == 0
+        default: return false
+        }
+    }
+
     func handle(_ args: [String]) -> Data {
         func fail(_ code: String) -> Data { CLITransport.json(["error": code]) }
         guard mode != .off, Self.savedMode == mode else { return fail("disabled") }
@@ -195,10 +209,10 @@ enum CLICommand: String, CaseIterable {
             ])
         case .permissions:
             model.validatePaths()
+            let destinations = model.cliDestinationPermissions(forPreparation: canPrepare(model))
             return CLITransport.json([
                 "source": model.sourceValidation.isUsable && !model.sourceNeedsAccess,
-                "photos": model.photosValidation.isUsable && !model.destinationNeedsAccess(model.photosValidation),
-                "videos": model.videosValidation.isUsable && !model.destinationNeedsAccess(model.videosValidation)
+                "photos": destinations.photos, "videos": destinations.videos
             ])
         case .history:
             return CLITransport.json(["jobs": model.jobs.map(history), "limit": 100])
@@ -260,22 +274,8 @@ enum CLICommand: String, CaseIterable {
             inspection = operation
             return CLITransport.json(["accepted": true, "operationID": operation.id.uuidString])
         case .prepare, .retry:
-            guard !model.portableImportReceiptsEnabled else { return fail("use_app") }
-            let retry = historyJob
-            switch model.importUIPhase {
-            case .source: break
-            case .review:
-                // A duplicate-only CLI review can be refreshed after new media arrives.
-                guard retry == nil, model.currentSummary?.jobID == accepted?.jobID,
-                      model.canRefreshDuplicateReview else { return fail("use_app") }
-            case .cancelled where retry == nil && model.canRestartCancelledPreparation(jobID: accepted?.jobID):
-                break
-            case .failed, .cancelled, .completed:
-                guard model.currentSummary == nil || model.currentSummary?.jobID == retry?.id
-                    || model.currentResult?.failedFiles == 0 else { return fail("use_app") }
-            default: return fail("use_app")
-            }
-            guard let id = model.prepareFromCLI(retrying: retry) else { return fail("use_app") }
+            guard canPrepare(model, retrying: historyJob),
+                  let id = model.prepareFromCLI(retrying: historyJob) else { return fail("use_app") }
             return acceptedAttempt(id)
         case .review:
             guard model.importUIPhase == .review, let job = model.currentSummary else { return fail("no_review") }

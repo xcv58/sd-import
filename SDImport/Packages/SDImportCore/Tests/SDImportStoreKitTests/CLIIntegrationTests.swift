@@ -245,7 +245,7 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertTrue(model.retainSelectedFolderAccess(.photos, url: photos, persistBookmark: true))
         model.importDefaults.photosPath = photos.path
         model.defaultDestinationPathDidChange()
-        await model.validateAndSaveDestinationSettings()
+        XCTAssertTrue(model.savePreferences(selectedDestination: .photos))
 
         let job = try await prepare()
         let review = try await reply("review")
@@ -257,6 +257,72 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertTrue(path.hasPrefix(photos.path + "/"))
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), bytes)
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: shared.path).isEmpty)
+    }
+
+    func testPrepareDoesNotSavePendingOrRejectedDestinationEdits() async throws {
+        let (model, card, library) = try selectFolders()
+        let draft = library.appendingPathComponent("Draft")
+        let videos = library.deletingLastPathComponent().appendingPathComponent("NotGranted")
+        for folder in [draft, videos] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        try Data("photo".utf8).write(to: card.appendingPathComponent("original.jpg"))
+        let db = try XCTUnwrap(ImportCLI.testDirectory).appendingPathComponent("state.sqlite")
+        let settings = try SettingsRepository(pool: DatabasePoolFactory(databaseURL: db).makeMigratedPool())
+        model.importDefaults.photosPath = draft.path
+        let pending = try await reply("prepare")
+        XCTAssertEqual(pending["error"] as? String, "use_app")
+        XCTAssertNil(pending["accepted"])
+
+        model.importDefaults.videosPath = videos.path
+        await model.validateAndSaveDestinationSettings()
+        XCTAssertEqual(model.settingsFeedback?.role, .error)
+        // Saving another preference must not promote rejected text-field edits.
+        model.themePreferenceDidChange()
+        let access = try await reply("permissions")
+        XCTAssertEqual(access["photos"] as? Bool, false)
+        XCTAssertEqual(access["videos"] as? Bool, false)
+        let rejected = try await reply("prepare")
+        XCTAssertEqual(rejected["error"] as? String, "use_app")
+        XCTAssertEqual(try settings.fetchConfiguration()?.photosPath, library.path)
+        XCTAssertEqual(try settings.fetchConfiguration()?.videosPath, library.path)
+        XCTAssertEqual(model.photosPath, library.path)
+        XCTAssertNil(model.currentSummary)
+
+        model.importDefaults.videosPath = library.path
+        await model.validateAndSaveDestinationSettings()
+        _ = try await prepare()
+        let planned = try XCTUnwrap(model.previewRows.first?.destinationPath)
+        XCTAssertTrue(planned.hasPrefix(draft.path + "/"))
+    }
+
+    func testPermissionsFollowSavedFoldersWithoutEditingTheReview() async throws {
+        let (model, card, oldPhotos) = try selectFolders()
+        let root = oldPhotos.deletingLastPathComponent()
+        let videos = root.appendingPathComponent("Videos")
+        let photos = root.appendingPathComponent("NewPhotos")
+        for folder in [videos, photos] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        model.selectVideosPath(videos.path)
+        XCTAssertTrue(model.retainSelectedFolderAccess(.videos, url: videos, persistBookmark: true))
+        model.saveImportDraftAsDefaults()
+        try Data("photo".utf8).write(to: card.appendingPathComponent("original.jpg"))
+        XCTAssertTrue(model.retainSelectedFolderAccess(.photos, url: photos, persistBookmark: true))
+        model.importDefaults.photosPath = photos.path
+        await model.validateAndSaveDestinationSettings()
+        let permissions = try await reply("permissions")
+        XCTAssertEqual(permissions["photos"] as? Bool, true)
+        XCTAssertEqual(permissions["videos"] as? Bool, true)
+        XCTAssertEqual(model.photosPath, oldPhotos.path)
+
+        _ = try await prepare()
+        XCTAssertEqual(model.photosPath, photos.path)
+        model.selectPhotosPath(oldPhotos.path)
+        let edited = model.currentImportDraft
+        let duringReview = try await reply("permissions")
+        XCTAssertEqual(duringReview["photos"] as? Bool, false)
+        XCTAssertEqual(model.currentImportDraft, edited)
     }
 
     func testNextPrepareRestoresDefaultsAfterAOneTimeDestination() async throws {

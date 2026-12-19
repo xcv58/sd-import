@@ -38,7 +38,7 @@ continue in the app, where you can monitor or cancel it.
 | Command | Result |
 | --- | --- |
 | `access` | Access mode, host process ID, StoreKit activity, trial, lifetime unlock and current import eligibility |
-| `permissions` | Whether the current source, photos and videos folders are usable with the app's existing access |
+| `permissions` | Access to the current source and the destinations for the next preparation or active review |
 | `scan` | Start a read-only inventory of the selected source |
 | `history` | Up to 100 recent History entries with IDs, times, counts, status, retry eligibility and CLI origin |
 | `status` | Current GUI phase, job, progress, active CLI operation and latest inventory or verification result |
@@ -76,7 +76,10 @@ files and does not repair them or change History.
 To automate a copy, follow the same sequence as the app.
 
 1. Check `permissions`, then run `prepare`. Save the returned `jobID`. Each new
-   preparation uses the latest saved destinations and shoot settings.
+   preparation uses the latest saved destinations and shoot settings. While
+   destination edits are pending or failed to save, both destination checks
+   for a new job return false and `prepare` and `retry` return `use_app`.
+   Correct or revert the edits in Settings before trying again.
 2. Poll `status` about once a second with a deadline. Wait for `busy` to become
    false. Continue only when `phase` is `review` for that job.
 3. Run `review`. Check the job ID, file counts, bytes and `ready`. If nothing
