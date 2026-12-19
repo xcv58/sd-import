@@ -817,6 +817,7 @@ final class AppModel: ObservableObject {
     @Published var currentSummary: ScanSummary? {
         didSet {
             if currentSummary?.jobID != oldValue?.jobID {
+                singleScanReview = nil
                 hiddenPreviewSessions = [:]
                 importFileSelection = .init()
             }
@@ -861,6 +862,15 @@ final class AppModel: ObservableObject {
         }
     }
     var currentResult: ImportResult? { currentImportReceipt?.result }
+    var currentImportCounts: (copied: Int, failed: Int) {
+        if let result = currentResult { return (result.importedFiles, result.failedFiles) }
+        if let progress = importProgress { return (progress.importedFiles, progress.failedFiles) }
+        // Interruptions clear the live receipt. Never report the last job during a new scan.
+        if importAttempt == nil, let id = currentSummary?.jobID, let job = jobs.first(where: { $0.id == id }) {
+            return (job.importedFiles, job.failedFiles)
+        }
+        return (0, 0)
+    }
     @Published var importProgress: ImportProgress?
     @Published var jobs: [ImportJob] = [] {
         didSet {
@@ -1061,6 +1071,7 @@ final class AppModel: ObservableObject {
     private var hiddenRecentPaths: Set<String> = []
     private var workflowProfileWasManuallyChosenForCurrentJob = false
     private var singleScanMount: (jobID: String, volume: MountedVolume)?
+    private var singleScanReview: (sources: [String: ReviewedFileIdentity], draft: ImportDraft)?
     private var manualMountOffer: (id: UUID, path: String, unmounted: Bool)?
     @Published private var jobsRequiringRescan: Set<String> = []
     var isShowingScanBothResults: Bool {
@@ -2021,11 +2032,27 @@ final class AppModel: ObservableObject {
                   let context = prepareRescan(job.id, sourcePath: path, allowsPrompt: false) else { return nil }
             recovery = context
         }
+        // Starting from a receipt bypasses the GUI's Import Another Card action.
+        if currentResult != nil || job != nil {
+            workflowProfileWasManuallyChosenForCurrentJob = false
+            resetImportDraftFromDefaults()
+        }
         return startScan(at: path, databaseURL: databaseURL, recovering: recovery)
     }
 
-    func cliCopyRecords(for jobID: String) -> (@Sendable () throws -> [JobFileRecord])? {
-        guard let jobRepository else { return nil }
+    var canRefreshDuplicateReview: Bool {
+        guard let id = currentSummary?.jobID, !needsRescan(id),
+              singleScanReview?.draft == currentImportDraft else { return false }
+        return previewRows.allSatisfy { row in
+            switch row.disposition {
+            case .known, .alreadyExists, .unsupported: !row.reimportRequested
+            default: false
+            }
+        }
+    }
+
+    func cliCopyRecords(for jobID: String) throws -> (@Sendable () throws -> [JobFileRecord])? {
+        guard let jobRepository, try jobRepository.hasCopiedFiles(jobID: jobID) else { return nil }
         return { try jobRepository.fetchJobFiles(jobID: jobID).filter { $0.copyStatus == .copied } }
     }
 #endif
@@ -2138,9 +2165,7 @@ final class AppModel: ObservableObject {
                     jobRepository: repositories.jobRepository,
                     dedupeRepository: repositories.dedupeRepository
                 )
-                let summary = try scanner.scan(request) {
-                    Task.isCancelled
-                }
+                let (summary, sources) = try scanner.scanForReview(request) { Task.isCancelled }
                 try Task.checkCancellation()
                 let jobs = try repositories.jobRepository.listImportHistoryJobs(limit: 100)
                 let files = try repositories.jobRepository.fetchJobFiles(jobID: summary.jobID)
@@ -2165,6 +2190,7 @@ final class AppModel: ObservableObject {
                         insta360Recovery: insta360Recovery,
                         rescanContext: recovering.map { RescanContext(jobID: summary.jobID, access: $0.access) }
                     )
+                    self.singleScanReview = (sources, self.currentImportDraft)
                     if let warning = summary.portableReceiptWarning {
                         self.setLocalizedStatusMessage {
                             let localizedWarning = L10n.portableReceiptWarning(
@@ -3114,7 +3140,10 @@ final class AppModel: ObservableObject {
     ) {
         let scanBothEntry = scanBothSession?.entry(for: jobID)
         let isScanBothImport = scanBothEntry != nil
-        let reviewedSourceFiles = scanBothEntry?.reviewedSourceFiles
+        guard let reviewedSourceFiles = scanBothEntry?.reviewedSourceFiles ?? singleScanReview?.sources else {
+            requireRescan(for: jobID)
+            return
+        }
         let startedApproval = scanBothEntry?.confirmation
         let previouslyVerifiedCopies = scanBothSession?.entries.compactMap { entry -> EarlierDestinationApproval? in
             guard let jobID = entry.jobID, let copies = entry.verifiedDestinationCopies else { return nil }
@@ -3208,11 +3237,12 @@ final class AppModel: ObservableObject {
                             let history = reviewedSourcePath.map { sourcePath in
                                 isScanBothImport ? engine.refreshedReviewHistory(files: files, sourcePath: sourcePath) : [:]
                             } ?? [:]
+                            guard ReviewedFileIdentity.matchesSources(
+                                of: approvedPlans, files: files, scanned: reviewedSourceFiles
+                            ) else {
+                                throw SDImportError.reviewedSourceChanged
+                            }
                             guard builder.plans(files: files, refreshedHistory: history) == approvedPlans else {
-                                if let reviewedSourceFiles,
-                                   !ReviewedFileIdentity.matchesSources(of: approvedPlans, files: files, scanned: reviewedSourceFiles) {
-                                    throw SDImportError.reviewedSourceChanged
-                                }
                                 throw SDImportError.reviewedDestinationChanged
                             }
                             if Task.isCancelled { throw SDImportError.cancelled }
@@ -3419,7 +3449,7 @@ final class AppModel: ObservableObject {
                 importLogger.notice("Import cancelled jobID=\(jobID, privacy: .private)")
             } catch {
                 let cleanupWarning = (error as? SDImportError).flatMap { $0.isCopyCleanupWarning ? $0 : nil }
-                let snapshot = isScanBothImport || cleanupWarning != nil
+                let snapshot = fromCLI || isScanBothImport || cleanupWarning != nil
                     ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
@@ -3436,13 +3466,13 @@ final class AppModel: ObservableObject {
                     }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
+                    if let snapshot {
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                    }
                     self.finishImportAttempt(
                         attemptID, event: .failed(operation: failedOperation, message: message),
                         failureRenderer: render, cleanupWarning: cleanupWarning
                     )
-                    if let snapshot {
-                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
-                    }
                     self.scanBothSession?.recordInterruptedImport(
                         jobID: jobID, files: snapshot?.files, message: self.statusMessage,
                         render: self.statusMessageRenderer, includeEmptyReceipt: cleanupWarning != nil
@@ -3502,11 +3532,11 @@ final class AppModel: ObservableObject {
     }
 
     private func updateHistoryAfterInterruption(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
-        self.jobs = jobs
-        guard selectedJobID == jobID else { return }
         historyRefreshTask?.cancel()
         historyRefreshTask = nil
         isHistoryLoading = false
+        self.jobs = jobs
+        guard selectedJobID == jobID else { return }
         historyDetailTask?.cancel()
         historyDetailTask = nil
         selectedJobFiles = files
@@ -3910,12 +3940,9 @@ final class AppModel: ObservableObject {
                     jobRepository: repositories.jobRepository,
                     dedupeRepository: repositories.dedupeRepository
                 )
-                var reviewedSources: [String: ReviewedFileIdentity] = [:]
-                let summary = try scanner.scan(request, recordReviewedSource: { path, identity in
-                    reviewedSources[path] = identity
-                }, shouldCancel: { Task.isCancelled })
+                let scan = try scanner.scanForReview(request) { Task.isCancelled }
                 try Task.checkCancellation()
-                return (summary, reviewedSources)
+                return scan
             }
             let (summary, reviewedSources) = try await withTaskCancellationHandler {
                 try await worker.value

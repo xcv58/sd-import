@@ -1,13 +1,115 @@
 import Foundation
 import os
 import SDImportCommerce
-import SDImportCore
+@testable import SDImportCore
 import Testing
 
 @testable import SDImportApp
 
 @MainActor
 struct SingleCardReviewTests {
+    @Test("Replacing a reviewed source cannot copy or register the replacement under the original fingerprint",
+          arguments: [false, true])
+    func replacedSourceRequiresRescan(afterPreflight: Bool) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let pending = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(files: [("A.jpg", date)], observeCopyProgress: { progress in
+            guard progress.currentDestinationPath != nil else { return }
+            pending.withLock { url in
+                guard let source = url, progress.currentSourcePath == source.path else { return }
+                url = nil
+                do {
+                    try replace(source, with: Data("B.jpg".utf8))
+                } catch {
+                    Issue.record("Could not replace the source before opening it: \(error)")
+                }
+            }
+        })
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        let row = try #require(model.previewRows.first)
+        let original = URL(fileURLWithPath: row.sourcePath)
+        let bytes = try Data(contentsOf: original)
+        @Sendable func replace(_ source: URL, with data: Data) throws {
+            try data.write(to: source, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: source.path)
+        }
+        if afterPreflight {
+            pending.withLock { $0 = original }
+        } else {
+            try replace(original, with: Data("B.jpg".utf8))
+        }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(try Data(contentsOf: original) == Data("B.jpg".utf8))
+        #expect(model.importUIPhase == .review)
+        #expect(model.needsRescan(jobID))
+        #expect(!model.canImportPlannedFiles)
+        let rejectedPath = try #require(row.destinationPath)
+        #expect(!FileManager.default.fileExists(atPath: rejectedPath))
+
+        try replace(original, with: bytes)
+        try await fixture.scan()
+        try #require(model.photosPath == fixture.destination.path)
+        #expect(model.previewTotals.copyFiles == 1)
+        let plannedPath = try #require(model.previewRows.first?.destinationPath)
+        try #require(plannedPath.hasPrefix(fixture.destination.path + "/"))
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.currentResult?.importedFiles == 1)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: plannedPath)) == bytes)
+    }
+
+    @Test("A failed CLI direct write is immediately visible and retryable in History")
+    func failedCLIWritePublishesHistory() async throws {
+        let fixture = try SingleCardReviewFixture(files: [("A.jpg", Date())], makeCopyEngine: { source in
+            CopyEngine(sourceDirectory: source, canRenameExclusively: { _ in false }, writeBytes: { _, _, _ in
+                errno = ENOSPC
+                return -1
+            })
+        })
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.importUIPhase == .failed)
+        let job = try #require(model.jobs.first { $0.id == jobID })
+        #expect(job.status == .failed)
+        #expect(job.fromCLI == true)
+        #expect(job.canRetryImport)
+        #expect(model.currentImportCounts.failed == job.failedFiles)
+    }
+
+    @Test("Idle CLI status keeps the copies committed before cancellation until the next job")
+    func cancelledCLIImportKeepsCounts() async throws {
+        let fixture = try SingleCardReviewFixture(
+            files: [("A.jpg", Date()), ("B.jpg", Date())],
+            observeCopyProgress: { progress in
+                if progress.importedFiles == 1 && progress.currentSourcePath == nil {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.importUIPhase == .cancelled)
+        #expect(model.currentResult == nil)
+        #expect(model.importProgress == nil)
+        let job = try #require(model.jobs.first { $0.id == jobID })
+        #expect(job.importedFiles == 1)
+        #expect(model.currentImportCounts.copied == job.importedFiles)
+        model.importAnotherCard()
+        #expect(model.currentImportCounts.copied == 0)
+    }
+
     @Test("A manual scan offer expires on unmount even when a replacement has matching identifiers")
     func manualMountOfferExpiresWhenVolumeUnmounts() throws {
         func card() -> MountedVolume {
@@ -661,6 +763,7 @@ struct SingleCardReviewFixture {
 
     init(
         files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder,
+        makeCopyEngine: @escaping @Sendable (CopySourceDirectory?) -> CopyEngine = { CopyEngine(sourceDirectory: $0) },
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
     ) throws {
         let manager = FileManager.default
@@ -673,7 +776,7 @@ struct SingleCardReviewFixture {
         purchaseManager = PurchaseManager(distribution: .direct, startsStoreTask: false)
         model = AppModel(
             purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false,
-            observeCopyProgress: observeCopyProgress
+            makeCopyEngine: makeCopyEngine, observeCopyProgress: observeCopyProgress
         )
         do {
             try manager.createDirectory(at: card, withIntermediateDirectories: true)

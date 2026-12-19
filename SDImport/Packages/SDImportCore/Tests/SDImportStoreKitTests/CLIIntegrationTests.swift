@@ -1,4 +1,5 @@
 #if DEBUG
+import SDImportCore
 import StoreKit
 import StoreKitTest
 import XCTest
@@ -102,25 +103,20 @@ final class CLIIntegrationTests: XCTestCase {
         throw NSError(domain: "CLI operation timed out", code: 1)
     }
 
-    func testReviewImportHistoryAndVerification() async throws {
+    private func selectFolders() throws -> (AppModel, URL, URL) {
         let model = try XCTUnwrap(cli.model)
-        let manager = try XCTUnwrap(cli.purchases)
-        let session = try await localStore()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let card = root.appendingPathComponent("Card")
         let library = root.appendingPathComponent("Library")
         for folder in [card, library] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        defer {
-            cli.setMode(.off)
-            session.clearTransactions()
+        addTeardownBlock { @MainActor in
+            ImportCLI.shared.setMode(.off)
             model.importAnotherCard()
             try? FileManager.default.removeItem(at: root)
         }
 
-        let original = card.appendingPathComponent("sample.jpg")
-        try Data("fixture".utf8).write(to: original)
         model.hasCompletedOnboarding = true
         model.portableImportReceiptsEnabled = false
         model.selectSourcePath(card.path)
@@ -129,6 +125,29 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertTrue(model.retainSelectedFolderAccess(.source, url: card, persistBookmark: true))
         XCTAssertTrue(model.retainSelectedFolderAccess(.photos, url: library, persistBookmark: true))
         XCTAssertTrue(model.retainSelectedFolderAccess(.videos, url: library, persistBookmark: true))
+        model.location = "Review"
+        model.saveImportDraftAsDefaults()
+        cli.setMode(.full)
+        return (model, card, library)
+    }
+
+    private func prepare() async throws -> String {
+        let response = try await reply("prepare")
+        let id = try XCTUnwrap(response["jobID"] as? String, "\(response)")
+        let ready = try await idle()
+        XCTAssertEqual(ready["phase"] as? String, "review")
+        XCTAssertEqual(ready["jobID"] as? String, id)
+        return id
+    }
+
+    func testReviewImportHistoryAndVerification() async throws {
+        let manager = try XCTUnwrap(cli.purchases)
+        let session = try await localStore()
+        defer { session.clearTransactions() }
+        let (model, card, library) = try selectFolders()
+        let original = card.appendingPathComponent("sample.jpg")
+        try Data("fixture".utf8).write(to: original)
+        let initialJobs = model.jobs
         cli.setMode(.readOnly)
         let permissions = try await reply("permissions")
         XCTAssertEqual(permissions["source"] as? Bool, true)
@@ -138,16 +157,13 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertEqual(inventory?["operationID"] as? String, scan["operationID"] as? String)
         XCTAssertEqual((inventory?["counts"] as? [String: Int])?["photo"], 1)
         XCTAssertNil(model.currentSummary)
-        XCTAssertTrue(model.jobs.isEmpty)
+        XCTAssertEqual(model.jobs, initialJobs)
         cli.setMode(.full)
         model.portableImportReceiptsEnabled = true
         let blocked = try await reply("prepare")
         XCTAssertEqual(blocked["error"] as? String, "use_app")
         model.portableImportReceiptsEnabled = false
-        let prepared = try await reply("prepare")
-        let job = try XCTUnwrap(prepared["jobID"] as? String, "\(prepared)")
-        let ready = try await idle()
-        XCTAssertEqual(ready["phase"] as? String, "review")
+        let job = try await prepare()
         let first = try await reply("review")
         let stale = try XCTUnwrap(first["planID"] as? String, "\(first)")
         cli.setMode(.readOnly)
@@ -179,11 +195,9 @@ final class CLIIntegrationTests: XCTestCase {
         let complete = try await idle()
         XCTAssertEqual(complete["phase"] as? String, "completed")
         let history = try await reply("history")
-        let entry = try XCTUnwrap((history["jobs"] as? [[String: Any]])?.first)
-        XCTAssertEqual(entry["jobID"] as? String, job)
+        let entry = try XCTUnwrap((history["jobs"] as? [[String: Any]])?.first { $0["jobID"] as? String == job })
         XCTAssertEqual(entry["fromCLI"] as? Bool, true)
-        XCTAssertEqual(model.jobs.first?.id, job)
-        XCTAssertEqual(model.jobs.first?.importedFiles, 1)
+        XCTAssertEqual(model.jobs.first { $0.id == job }?.importedFiles, 1)
         let copy = try XCTUnwrap(model.selectedJobFiles.first?.finalDestinationPath)
         XCTAssertTrue(copy.hasPrefix(library.path + "/"))
         let replay = try await reply("import", token)
@@ -204,6 +218,148 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertEqual(eject["error"] as? String, "cannot_eject")
         let retry = try await reply("retry", job)
         XCTAssertEqual(retry["error"] as? String, "use_app")
+    }
+
+    func testNextPrepareRestoresDefaultsAfterAOneTimeDestination() async throws {
+        let session = try await localStore()
+        defer { session.clearTransactions() }
+        let manager = try XCTUnwrap(cli.purchases)
+        manager.startObservingTransactions()
+        await manager.refreshStoreState()
+        for _ in 0..<100 where manager.isPerformingStoreOperation {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await manager.purchase()
+        XCTAssertTrue(manager.canStartImport)
+
+        let (model, card, library) = try selectFolders()
+        try Data("first".utf8).write(to: card.appendingPathComponent("first.jpg"))
+        _ = try await prepare()
+        let temporary = library.deletingLastPathComponent().appendingPathComponent("OneTime")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+        let bookmark = try temporary.bookmarkData(options: .withSecurityScope)
+        var stale = false
+        let selected = try URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale)
+        XCTAssertTrue(model.retainSelectedFolderAccess(.photos, url: selected, persistBookmark: false))
+        model.selectPhotosPath(temporary.path)
+        model.location = "Only once"
+        model.importCurrentJob()
+        let first = try await idle()
+        XCTAssertEqual(first["phase"] as? String, "completed")
+        let path = try XCTUnwrap(model.selectedJobFiles.first?.finalDestinationPath)
+        XCTAssertTrue(path.hasPrefix(temporary.path + "/"))
+
+        try Data("second".utf8).write(to: card.appendingPathComponent("second.jpg"))
+        let job = try await prepare()
+        XCTAssertEqual(model.photosPath, library.path)
+        XCTAssertEqual(model.location, "Review")
+        let review = try await reply("review")
+        let token = try XCTUnwrap(review["planID"] as? String)
+        let started = try await reply("import", token)
+        XCTAssertEqual(started["jobID"] as? String, job)
+        let complete = try await idle()
+        XCTAssertEqual(complete["phase"] as? String, "completed")
+        let second = try XCTUnwrap(model.selectedJobFiles.first { $0.filename == "second.jpg" }?.finalDestinationPath)
+        XCTAssertTrue(second.hasPrefix(library.path + "/"))
+        XCTAssertFalse(second.contains("Only once"))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: second)), Data("second".utf8))
+    }
+
+    func testListenerContentionDoesNotPersistFullAccess() {
+        defer { cli.setMode(.off) }
+        cli.setMode(.readOnly)
+        XCTAssertFalse(cli.settingsError)
+        let competing = ImportCLI()
+        competing.setMode(.full)
+        XCTAssertTrue(competing.settingsError)
+        XCTAssertEqual(competing.mode, .off)
+        XCTAssertEqual(ImportCLI.savedMode, .readOnly)
+    }
+
+    func testHistoryCommandsWaitForRefresh() throws {
+        let model = try XCTUnwrap(cli.model)
+        defer { cli.setMode(.off) }
+        cli.setMode(.full)
+        model.refreshHistory()
+        XCTAssertTrue(model.isHistoryLoading)
+        // Stay on the main actor so the refresh cannot complete between commands.
+        for command in [["history"], ["status", "123"], ["verify", "123"], ["retry", "123"]] {
+            let response = try XCTUnwrap(JSONSerialization.jsonObject(with: cli.handle(command)) as? [String: Any])
+            XCTAssertEqual(response["error"] as? String, "loading", "\(command)")
+        }
+    }
+
+    func testSamePathWithDifferentVolumeIsRejectedForVerifyAndRetry() async throws {
+        let (model, card, library) = try selectFolders()
+        let original = model.jobs
+        defer { model.jobs = original }
+        let current = try XCTUnwrap(card.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString)
+        let recorded = UUID().uuidString
+        XCTAssertNotEqual(recorded, current)
+        model.jobs = [.init(
+            id: "swapped-card", createdAt: Date(), mountPath: card.path, volumeUUID: recorded,
+            location: "", photosRoot: library.path, videosRoot: library.path, status: .cancelled, importedFiles: 1
+        )]
+        for command in ["verify", "retry"] {
+            let response = try await reply(command, "swapped-card")
+            XCTAssertEqual(response["error"] as? String, "source_changed")
+        }
+        XCTAssertNil(model.importAttempt)
+    }
+
+    func testVerificationUsesCopiedFilesOfAnIncompleteRecording() async throws {
+        let (model, card, library) = try selectFolders()
+        for lens in ["00", "10"] {
+            let name = "VID_20181001_210458_\(lens)_007.insv"
+            try Data(name.utf8).write(to: card.appendingPathComponent(name))
+        }
+        let id = try await prepare()
+        // Seed a partial import in the host's isolated test database.
+        let db = try XCTUnwrap(ImportCLI.testDirectory).appendingPathComponent("state.sqlite")
+        let repository = try JobRepository(pool: DatabasePoolFactory(databaseURL: db).makeMigratedPool())
+        let files = try repository.fetchJobFiles(jobID: id)
+        XCTAssertEqual(files.count, 2)
+        let first = try XCTUnwrap(files.first)
+        let copy = library.appendingPathComponent(first.filename)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: first.sourcePath), to: copy)
+        try repository.updateFileCopyStatus(id: XCTUnwrap(first.id), status: .copied, finalDestinationPath: copy.path)
+        try repository.updateFileCopyStatus(id: XCTUnwrap(files.last?.id), status: .failed)
+        try repository.refreshImportTotals(jobID: id, finalStatus: .importedWithErrors)
+        let job = try XCTUnwrap(repository.fetchJob(id: id))
+        XCTAssertEqual(job.importedFiles, 0)
+        XCTAssertEqual(job.failedFiles, 1)
+        model.jobs.insert(job, at: 0)
+
+        let verification = try await reply("verify", id)
+        XCTAssertEqual(verification["accepted"] as? Bool, true)
+        let result = try await idle()["inspection"] as? [String: Any]
+        XCTAssertEqual((result?["counts"] as? [String: Int])?["verified"], 1)
+    }
+
+    func testDuplicateVideoReviewCanRefreshUnlessEdited() async throws {
+        let (model, card, _) = try selectFolders()
+        let movie = card.appendingPathComponent("existing.mp4")
+        try Data("existing".utf8).write(to: movie)
+        _ = try await prepare()
+        let copy = URL(fileURLWithPath: try XCTUnwrap(model.previewRows.first?.destinationPath))
+        model.importAnotherCard()
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: movie, to: copy)
+
+        _ = try await prepare()
+        let duplicate = try await reply("review")
+        XCTAssertEqual(model.currentSummary?.newFiles, 1)
+        XCTAssertEqual(duplicate["copyFiles"] as? Int, 0)
+        XCTAssertEqual(duplicate["blocking"] as? Int, 0)
+        let name = model.location
+        model.location = "Edited"
+        let blocked = try await reply("prepare")
+        XCTAssertEqual(blocked["error"] as? String, "use_app")
+        model.location = name
+        try Data("new".utf8).write(to: card.appendingPathComponent("new.mp4"))
+        _ = try await prepare()
+        let refreshed = try await reply("review")
+        XCTAssertEqual(refreshed["copyFiles"] as? Int, 1)
     }
 
     func testOnlyExplicitCommandsAndIdentifiersAreAccepted() {

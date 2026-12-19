@@ -230,6 +230,16 @@ public struct JobRepository: Sendable {
             """))
     }
 
+    /// A failed multi-file recording can still contain an individually copied lens file.
+    public func hasCopiedFiles(jobID: String) throws -> Bool {
+        try pool.read { db in
+            try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM job_files WHERE job_id = ? AND copy_status = ?)",
+                arguments: [jobID, CopyStatus.copied.databaseValue]
+            ) ?? false
+        }
+    }
+
     public func hasUnresolvedCopies(jobID: String) throws -> Bool {
         try pool.read { db in
             try Bool.fetchOne(

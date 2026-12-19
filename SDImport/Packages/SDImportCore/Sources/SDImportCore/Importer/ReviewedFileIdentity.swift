@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// In-memory identity of a regular file used by a Scan Both plan.
+/// In-memory identity of a regular file in a reviewed import plan.
 public struct ReviewedFileIdentity: Sendable {
     private let device: Int32
     private let inode: UInt64

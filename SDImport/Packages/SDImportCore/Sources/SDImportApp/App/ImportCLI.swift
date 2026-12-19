@@ -72,7 +72,7 @@ enum CLICommand: String, CaseIterable {
     }
 
 #if DEBUG
-    private static let testDirectory: URL? = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    static let testDirectory: URL? = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         ? nil : FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
 #endif
 
@@ -96,25 +96,24 @@ enum CLICommand: String, CaseIterable {
     }
 
     func setMode(_ selection: Mode) {
-        do {
-            guard let url = Self.modeURL else { throw CLITransport.Failure.unavailable }
-            try Data(selection.rawValue.utf8).write(to: url, options: .atomic)
-            apply(selection)
-        } catch {
-            apply(.off)
-            settingsError = true
-        }
+        apply(selection, persist: true)
     }
 
-    private func apply(_ selection: Mode) {
+    private func apply(_ selection: Mode, persist: Bool = false) {
         review = nil
         inspection?.cancel()
         inspection = nil
-        settingsError = false
-        mode = selection
-        guard selection != .off, listener == nil else { return }
         do {
-            listener = try CLITransport.listen()
+            // A failed listener start must not enable access on the next launch.
+            if selection != .off, listener == nil {
+                listener = try CLITransport.listen()
+            }
+            if persist {
+                guard let url = Self.modeURL else { throw CLITransport.Failure.unavailable }
+                try Data(selection.rawValue.utf8).write(to: url, options: .atomic)
+            }
+            mode = selection
+            settingsError = false
         } catch {
             // Never quit the GUI or interrupt an import on transport failure.
             settingsError = true
@@ -142,11 +141,12 @@ enum CLICommand: String, CaseIterable {
     }
 
     private func status(_ model: AppModel) -> [String: Any] {
+        let totals = model.currentImportCounts
         var result: [String: Any] = [
             "phase": model.importUIPhase.rawValue,
             "busy": model.importAttempt != nil || inspection?.running == true,
-            "copied": model.currentResult?.importedFiles ?? model.importProgress?.importedFiles ?? 0,
-            "failed": model.currentResult?.failedFiles ?? model.importProgress?.failedFiles ?? 0
+            "copied": totals.copied,
+            "failed": totals.failed
         ]
         result["jobID"] = model.currentSummary?.jobID
         result["failedOperation"] = model.importFailure?.operation.rawValue
@@ -170,6 +170,13 @@ enum CLICommand: String, CaseIterable {
         guard let command = CLICommand.parse(args) else { return fail("invalid_request") }
         guard !command.requiresFullAccess || mode == .full else { return fail("read_only") }
         guard let model, model.setupError == nil, let purchases else { return fail("unavailable") }
+        if model.isHistoryLoading {
+            switch command {
+            case .history, .verify, .retry: return fail("loading")
+            case .status where args.count == 2: return fail("loading")
+            default: break
+            }
+        }
 
         func acceptedAttempt(_ jobID: String) -> Data {
             guard let id = model.importAttempt?.id else { return fail("plan_stale") }
@@ -194,11 +201,9 @@ enum CLICommand: String, CaseIterable {
                 "videos": model.videosValidation.isUsable && !model.destinationNeedsAccess(model.videosValidation)
             ])
         case .history:
-            guard !model.isHistoryLoading else { return fail("loading") }
             return CLITransport.json(["jobs": model.jobs.map(history), "limit": 100])
         case .status:
             if args.count == 1 { return CLITransport.json(status(model)) }
-            if model.isHistoryLoading { return fail("loading") }
             guard let job = model.jobs.first(where: { $0.id == args[1] }) else { return fail("job_not_found") }
             return CLITransport.json(history(job))
         case .cancel:
@@ -227,33 +232,42 @@ enum CLICommand: String, CaseIterable {
         model.validatePaths()
         guard model.sourceValidation.isUsable, !model.sourceNeedsAccess else { return fail("permission_required") }
         let source = URL(fileURLWithPath: model.sourceValidation.expandedPath, isDirectory: true)
+        var historyJob: ImportJob?
+        if command == .verify || command == .retry {
+            guard let job = model.jobs.first(where: { $0.id == args[1] }) else { return fail("job_not_found") }
+            guard job.mountPath == source.path else { return fail("source_changed") }
+            if let recorded = job.volumeUUID,
+               let current = try? source.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+               !MountHandoffVolumeIdentity.matchesCurrentVolume(expectedUUID: recorded, currentUUID: current) {
+                return fail("source_changed")
+            }
+            historyJob = job
+        }
         switch command {
         case .scan, .verify:
             let work: CLIInspection.Work
-            if command == .scan {
-                work = .scan(source)
-            } else {
-                guard let job = model.jobs.first(where: { $0.id == args[1] }) else { return fail("job_not_found") }
-                guard job.mountPath == source.path else { return fail("source_changed") }
-                guard job.importedFiles > 0, let fetch = model.cliCopyRecords(for: job.id) else {
-                    return fail("no_copies")
+            if let job = historyJob {
+                do {
+                    guard let fetch = try model.cliCopyRecords(for: job.id) else { return fail("no_copies") }
+                    work = .verify(source, fetch)
+                } catch {
+                    return fail("unavailable")
                 }
-                work = .verify(source, fetch)
+            } else {
+                work = .scan(source)
             }
             let operation = CLIInspection(work, access: model.cliFolderAccesses)
             inspection = operation
             return CLITransport.json(["accepted": true, "operationID": operation.id.uuidString])
         case .prepare, .retry:
             guard !model.portableImportReceiptsEnabled else { return fail("use_app") }
-            let retry = command == .retry ? model.jobs.first { $0.id == args[1] } : nil
-            if command == .retry && retry == nil { return fail("job_not_found") }
+            let retry = historyJob
             switch model.importUIPhase {
             case .source: break
             case .review:
                 // A duplicate-only CLI review can be refreshed after new media arrives.
                 guard retry == nil, model.currentSummary?.jobID == accepted?.jobID,
-                      model.previewTotals.copyFiles == 0, model.currentSummary?.newFiles == 0,
-                      model.currentSummary?.conflictFiles == 0 else { return fail("use_app") }
+                      model.canRefreshDuplicateReview else { return fail("use_app") }
             case .failed, .cancelled, .completed:
                 guard model.currentSummary == nil || model.currentSummary?.jobID == retry?.id
                     || model.currentResult?.failedFiles == 0 else { return fail("use_app") }

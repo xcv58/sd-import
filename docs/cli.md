@@ -56,7 +56,10 @@ ignored camera indexes. It does not create a review or write a history entry.
 A review accounts for grouping, sidecars, exclusions, conflicts and duplicates.
 
 Verification needs the original source and the recorded destinations to remain
-accessible. Check all three counts, `verified`, `mismatched` and `unavailable`.
+accessible. Both `verify` and `retry` check the selected source path and reject
+a different volume UUID when both IDs are available. Verification checks each
+copied file, including individual files from an incomplete Insta360 recording.
+Check all three counts, `verified`, `mismatched` and `unavailable`.
 A completed check can still report problems. Verification compares the live
 files and does not repair them or change History.
 
@@ -72,19 +75,23 @@ files and does not repair them or change History.
 
 To automate a copy, follow the same sequence as the app.
 
-1. Check `permissions`, then run `prepare`. Save the returned `jobID`.
+1. Check `permissions`, then run `prepare`. Save the returned `jobID`. Starting
+   from a completed import restores the saved destinations and shoot settings.
 2. Poll `status` about once a second with a deadline. Wait for `busy` to become
    false. Continue only when `phase` is `review` for that job.
 3. Run `review`. Check the job ID, file counts, bytes and `ready`. If nothing
-   needs copying, stop. A duplicate-only CLI review can be scanned again.
+   needs copying, stop. An unedited duplicate-only CLI review can be scanned again.
    Open the app to inspect filenames, resolve conflicts or adjust selections.
 4. Check `canStartImport`. If StoreKit is busy, wait for `access` to settle.
    Start a trial, purchase or restore in the app if necessary.
 5. Pass the exact `planID` returned by `review` to `import`. Each ID is good
    for one start and expires after five minutes. A changed draft, a different
-   preview, changing access or quitting the app invalidates approval.
+   preview, changing access or quitting the app invalidates approval. If a
+   reviewed source file changes, the app stops the import and requires a rescan.
 6. Poll `status` until idle. Check the job ID, phase, and failed count. Use
-   `status <jobID>` to check the saved result. CLI imports carry a **CLI**
+   `status <jobID>` to check the saved result. Cancellation preserves completed
+   copies and their counts. While History loads, `history`, `status <jobID>`,
+   `verify` and `retry` return `loading`. CLI imports carry a **CLI**
    label in History. Verify the copies before optionally requesting ejection.
 
 For example, after examining the returned values, substitute your IDs.

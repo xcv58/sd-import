@@ -2765,6 +2765,7 @@ struct MediaScannerImportTests {
         }
 
         _ = try fixture.scanner.scan(fixture.scanRequest(jobID: "job-insta360-progress-failure"))
+        #expect(try !fixture.jobRepository.hasCopiedFiles(jobID: "job-insta360-progress-failure"))
         let files = try fixture.jobRepository.fetchJobFiles(jobID: "job-insta360-progress-failure")
         let builder = ImportPlanBuilder(
             sessions: [
@@ -2798,6 +2799,9 @@ struct MediaScannerImportTests {
         )
         let event = try #require(finalProgress?.recentFiles.first)
 
+        // The failed recording counts as zero imports but the surviving file can still be verified.
+        #expect(try fixture.jobRepository.fetchJob(id: "job-insta360-progress-failure")?.importedFiles == 0)
+        #expect(try fixture.jobRepository.hasCopiedFiles(jobID: "job-insta360-progress-failure"))
         #expect(finalProgress?.recentFiles.count == 1)
         #expect(event.status == .failed)
         #expect(event.detail == "source file missing")
