@@ -699,3 +699,9 @@
 "Outside the import plan" = "不在导入计划中";
 "Already present" = "已存在";
 "Other skipped files" = "其他跳过的文件";
+
+"Command-Line Access" = "命令行访问";
+"Read Only" = "只读";
+"Full Access" = "完全访问";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "选择“只读”后，任何本地工具都能检查所选文件夹、导入历史和购买状态。选择“完全访问”后，工具还可以直接导入、取消操作和推出设备，无需再次确认。";
+"Could not apply command-line access. Check the setting before restarting the app." = "无法应用命令行访问设置。请在重新启动 App 前检查此设置。";

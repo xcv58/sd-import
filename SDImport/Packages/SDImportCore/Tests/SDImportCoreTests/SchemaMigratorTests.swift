@@ -86,6 +86,9 @@ struct SchemaMigratorTests {
         let legacyJob = try #require(migratedJob)
         #expect(legacyJob.volumeMountPath == nil)
         #expect(legacyJob.rescanOfJobID == nil)
+        #expect(legacyJob.fromCLI == nil)
+        try repository.updateJobImportPlan(jobID: legacyJob.id, destinationRoots: nil, updates: [], fromCLI: true)
+        #expect(try repository.fetchJob(id: legacyJob.id)?.fromCLI == true)
         let recordedAsForgotten = try pool.read { db in
             try Bool.fetchOne(db, sql: "SELECT local_history_forgotten FROM jobs WHERE job_id = 'legacy-job'")
         }

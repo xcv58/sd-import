@@ -77,6 +77,11 @@ Production-readiness docs:
 - [Refund policy](docs/refund-policy.md)
 - [Manual QA matrix](docs/manual-qa-matrix.md)
 
+## Mac App Store command line
+
+SD Card Import includes an opt-in JSON CLI for local agents. See the
+[command-line guide](docs/cli.md) for setup, permissions, review and import.
+
 ## Legacy Python Automation
 
 This repo provides a deterministic SD-card importer with:

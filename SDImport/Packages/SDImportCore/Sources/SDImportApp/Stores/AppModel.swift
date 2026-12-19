@@ -1002,7 +1002,7 @@ final class AppModel: ObservableObject {
             )
         }
     }
-    @Published private var importAttempt: ImportWorkspaceAttempt?
+    @Published private(set) var importAttempt: ImportWorkspaceAttempt?
     var isWorking: Bool { importAttempt.map { $0.operation != .eject } ?? false }
     var canCancelReimportSelection: Bool { reimportSelectionCancellation?.canCancel == true }
     var isEjectingSource: Bool { importAttempt?.operation == .eject }
@@ -1219,7 +1219,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func bootstrap(at suppliedStateURL: URL? = nil, startsRuntimeServices: Bool = true) {
+    func bootstrap(at suppliedStateURL: URL? = nil, startsRuntimeServices: Bool = true, startsBackgroundServices: Bool = true) {
         do {
             let stateURL = try suppliedStateURL ?? DatabasePoolFactory.defaultApplicationSupportDirectory()
             try FileManager.default.createDirectory(at: stateURL, withIntermediateDirectories: true)
@@ -1289,6 +1289,7 @@ final class AppModel: ObservableObject {
             validatePaths()
             validateDefaultPaths()
             refreshHistory()
+            guard startsBackgroundServices else { return }
             loginItem.invalidateApplicationOwnershipCache()
             refreshBackgroundPromptHealth()
             do {
@@ -1998,6 +1999,37 @@ final class AppModel: ObservableObject {
             }
     }
 
+#if SDIMPORT_MAC_APP_STORE
+    var cliFolderAccesses: [SecurityScopedResourceAccess] {
+        folderAccesses.values.filter(\.isActive)
+    }
+
+    var cliWorkspaceAvailable: Bool {
+        hasCompletedOnboarding && scanBothSession == nil && previousScanBothSession == nil
+            && pendingMountPrompt == nil && blockedRescanFolder == nil && rescanAccessError == nil
+            && !purchaseManager.isShowingPurchase && NSApp.modalWindow == nil && NSApp.keyWindow?.attachedSheet == nil
+    }
+
+    // No panels, mount selection, or permission prompts from an unattended request.
+    func prepareFromCLI(retrying job: ImportJob?) -> String? {
+        guard cliWorkspaceAvailable, !isWorking, !isEjectingSource, let databaseURL,
+              !portableImportReceiptsEnabled, sourceValidation.isUsable, !sourceNeedsAccess else { return nil }
+        let path = sourceValidation.expandedPath
+        var recovery: RescanContext?
+        if let job {
+            guard job.canRetryImport, job.mountPath == path,
+                  let context = prepareRescan(job.id, sourcePath: path, allowsPrompt: false) else { return nil }
+            recovery = context
+        }
+        return startScan(at: path, databaseURL: databaseURL, recovering: recovery)
+    }
+
+    func cliCopyRecords(for jobID: String) -> (@Sendable () throws -> [JobFileRecord])? {
+        guard let jobRepository else { return nil }
+        return { try jobRepository.fetchJobFiles(jobID: jobID).filter { $0.copyStatus == .copied } }
+    }
+#endif
+
     func scan() {
         guard !isWorking, !isEjectingSource else {
             statusMessage = L10n.tr("Finish the current scan or import first")
@@ -2057,11 +2089,12 @@ final class AppModel: ObservableObject {
         return validation.expandedPath
     }
 
+    @discardableResult
     private func startScan(
         at cardPath: String,
         databaseURL: URL,
         recovering: RescanContext? = nil
-    ) {
+    ) -> String {
         retainPendingScanBothResults()
         savePreferences()
         scanBothSession = nil
@@ -2211,6 +2244,7 @@ final class AppModel: ObservableObject {
                 importLogger.error("Scan failed errorType=\(String(describing: type(of: error)), privacy: .public)")
             }
         }
+        return request.jobID
     }
 
     private func retainPendingScanBothResults() {
@@ -2725,7 +2759,7 @@ final class AppModel: ObservableObject {
             && insta360RescanRecovery?.includes(sourcePath: row.sourcePath) != true
     }
 
-    func importCurrentJob() {
+    func importCurrentJob(fromCLI: Bool = false) {
         guard !isWorking, !isEjectingSource else {
             statusMessage = L10n.tr("Finish the current scan or import first")
             return
@@ -2781,7 +2815,7 @@ final class AppModel: ObservableObject {
         }
         startImport(
             jobID: jobID, databaseURL: databaseURL, builder: plan.builder, approvedPlans: plan.files,
-            reviewedExistingCopies: existingCopies
+            reviewedExistingCopies: existingCopies, fromCLI: fromCLI
         )
     }
 
@@ -3075,7 +3109,8 @@ final class AppModel: ObservableObject {
         builder: ImportPlanBuilder,
         approvedPlans: [ImportFilePlan],
         reviewedDestinations: ReviewedImportDestinations? = nil,
-        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil
+        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil,
+        fromCLI: Bool = false
     ) {
         let scanBothEntry = scanBothSession?.entry(for: jobID)
         let isScanBothImport = scanBothEntry != nil
@@ -3184,7 +3219,8 @@ final class AppModel: ObservableObject {
                             try repositories.jobRepository.updateJobImportPlan(
                                 jobID: jobID,
                                 destinationRoots: builder.roots,
-                                updates: approvedPlans.compactMap(\.update)
+                                updates: approvedPlans.compactMap(\.update),
+                                fromCLI: fromCLI
                             )
                         },
                         jobID: jobID,
@@ -3281,7 +3317,7 @@ final class AppModel: ObservableObject {
                     } else {
                         self.isRunningScanBothImports = false
                     }
-                    if finishedSuccessfully, self.importUIPhase == .completed {
+                    if finishedSuccessfully, self.importUIPhase == .completed, !fromCLI {
                         self.autoEjectAfterImport(result)
                     }
                 }
@@ -5281,7 +5317,7 @@ final class AppModel: ObservableObject {
         startScan(at: cardPath, databaseURL: databaseURL, recovering: context)
     }
 
-    private func prepareRescan(_ jobID: String, sourcePath: String) -> RescanContext? {
+    private func prepareRescan(_ jobID: String, sourcePath: String, allowsPrompt: Bool = true) -> RescanContext? {
         let belongsToSession = scanBothSession?.entry(for: jobID) != nil
         // The check below matches live grants to destination folders across rescans.
         let previousAccess = rescanContext?.access ?? []
@@ -5326,6 +5362,7 @@ final class AppModel: ObservableObject {
             missingFolders[suggested, default: []].append(folder)
         }
         guard !missingFolders.isEmpty else { return context() }
+        guard allowsPrompt else { return nil }
 
         let alert = NSAlert()
         alert.messageText = L10n.tr("Allow Access to Original Destinations")
@@ -6378,7 +6415,7 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    private func retainSelectedFolderAccess(
+    func retainSelectedFolderAccess(
         _ purpose: BookmarkPurpose,
         url: URL,
         persistBookmark: Bool

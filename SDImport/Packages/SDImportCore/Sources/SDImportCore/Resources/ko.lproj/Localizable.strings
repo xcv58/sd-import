@@ -699,3 +699,9 @@
 "Outside the import plan" = "가져오기 계획에 없음";
 "Already present" = "이미 있음";
 "Other skipped files" = "건너뛴 기타 파일";
+
+"Command-Line Access" = "명령줄 접근";
+"Read Only" = "읽기 전용";
+"Full Access" = "전체 접근";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "읽기 전용에서는 모든 로컬 도구가 선택한 폴더, 가져오기 기록 및 구입 상태를 확인할 수 있습니다. 전체 접근에서는 추가 확인 없이 가져오기, 취소 및 추출도 가능합니다.";
+"Could not apply command-line access. Check the setting before restarting the app." = "명령줄 접근을 적용할 수 없습니다. 앱을 다시 시작하기 전에 설정을 확인하세요.";

@@ -1,0 +1,230 @@
+#if SDIMPORT_MAC_APP_STORE
+import AppKit
+import Darwin
+import SDImportCore
+import Security
+
+/// One request per connection. The command-line process never boots AppModel,
+/// opens a database, resolves a media bookmark, or starts StoreKit.
+enum CLITransport {
+    enum Failure: String, Error {
+        case unavailable, timeout
+        case hostMismatch = "host_mismatch"
+        case invalidRequest = "invalid_request"
+        case untrustedPeer = "untrusted_peer"
+        case transportError = "transport_error"
+    }
+
+    static func json(_ fields: [String: Any]) -> Data {
+        var message = fields
+        message["version"] = 1
+        guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys]),
+              data.count <= 65536 else { return Data(#"{"version":1,"error":"encoding_failed"}"#.utf8) }
+        return data
+    }
+
+    @MainActor static func run(_ arguments: [String]) async {
+        let response: Data
+        do {
+            if arguments == ["help"] || arguments == ["--help"] || arguments.isEmpty {
+                response = json([
+                    "usage": "SD Card Import --cli <command>",
+                    "settings": "Settings > General > Command-Line Access",
+                    "readOnly": CLICommand.allCases.filter { !$0.requiresFullAccess }.map(\.usage),
+                    "full": CLICommand.allCases.filter(\.requiresFullAccess).map(\.usage)
+                ])
+            } else if CLICommand.parse(arguments) == nil {
+                response = json(["error": "invalid_request"])
+            } else {
+                response = try await send(arguments)
+            }
+        } catch {
+            response = json(["error": (error as? Failure ?? .transportError).rawValue])
+        }
+        FileHandle.standardOutput.write(response + Data([10]))
+        let result = try? JSONSerialization.jsonObject(with: response) as? [String: Any]
+        guard let result else { exit(1) }
+        if let code = result["error"] as? String { exit(code == "invalid_request" ? 2 : 1) }
+        exit(0)
+    }
+
+    @MainActor static func send(_ arguments: [String]) async throws -> Data {
+        guard ImportCLI.savedMode != .off else { return json(["error": "disabled"]) }
+        let request = try JSONEncoder().encode(arguments)
+        guard request.count <= 1024 else { throw Failure.invalidRequest }
+        do {
+            return try await Task.detached { try exchange(request) }.value
+        } catch Failure.unavailable {
+#if DEBUG
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { throw Failure.unavailable }
+#endif
+            // Let Launch Services coalesce concurrent starts. Only connect
+            // to the signed host and never retry after sending a request.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.arguments = ["--cli-host"]
+            configuration.activates = false
+            let host = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+            guard host.bundleURL?.resolvingSymlinksInPath() == Bundle.main.bundleURL.resolvingSymlinksInPath() else {
+                throw Failure.hostMismatch
+            }
+            for _ in 0..<100 {
+                try await Task.sleep(for: .milliseconds(100))
+                do {
+                    return try await Task.detached { try exchange(request) }.value
+                } catch Failure.unavailable { continue }
+            }
+            throw Failure.timeout
+        }
+    }
+
+    private static func withAddress<T>(_ body: (UnsafePointer<sockaddr>, socklen_t, String) throws -> T) throws -> T {
+        guard let group = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: AppDistribution.appGroupIdentifier
+        ) else { throw Failure.transportError }
+        var endpoint = "cli1"
+#if DEBUG
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            endpoint = "test-\(getpid())"
+        }
+#endif
+        let path = group.appendingPathComponent(endpoint).path
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let length = socklen_t(address.sun_len)
+        let bytes = Array(path.utf8) + [0]
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw Failure.transportError }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        return try withUnsafePointer(to: &address) {
+            try $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { try body($0, length, path) }
+        }
+    }
+
+    /// Only the lock owner may remove a stale endpoint. Keep the descriptor
+    /// for this GUI's lifetime, including while access is temporarily off.
+    static func listen() throws -> DispatchSourceRead {
+        try withAddress { address, length, path in
+            let lock = open(path + ".lock", O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard lock >= 0 else { throw Failure.unavailable }
+            let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard listener >= 0 else { close(lock); throw Failure.transportError }
+            var info = stat()
+            if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { unlink(path) }
+            guard bind(listener, address, length) == 0, chmod(path, 0o600) == 0, Darwin.listen(listener, 8) == 0 else {
+                close(listener)
+                close(lock)
+                throw Failure.transportError
+            }
+            guard fcntl(listener, F_SETFL, O_NONBLOCK) == 0 else {
+                close(listener)
+                close(lock)
+                throw Failure.transportError
+            }
+            // Bound concurrent clients and keep all socket I/O off the GUI thread.
+            let slots = DispatchSemaphore(value: 8)
+            let queue = DispatchQueue(label: "media.jenny.sdimport.cli.accept", qos: .userInitiated)
+            let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: queue)
+            source.setCancelHandler {
+                unlink(path)
+                close(listener)
+                close(lock)
+            }
+            source.setEventHandler {
+                let fd = accept(listener, nil, nil)
+                guard fd >= 0 else { return }
+                guard slots.wait(timeout: .now()) == .success else { close(fd); return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        guard fcntl(fd, F_SETFL, 0) == 0 else { throw Failure.transportError }
+                        try authenticate(fd, timeout: 3)
+                        let data = try readMessage(fd, limit: 1024, timeout: 3)
+                        let arguments = try JSONDecoder().decode([String].self, from: data)
+                        Task.detached(priority: .userInitiated) {
+                            defer { close(fd); slots.signal() }
+                            let reply = await ImportCLI.shared.handle(arguments)
+                            try? writeMessage(reply, to: fd)
+                        }
+                    } catch {
+                        close(fd)
+                        slots.signal()
+                    }
+                }
+            }
+            source.activate()
+            return source
+        }
+    }
+
+    private static func exchange(_ request: Data) throws -> Data {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw Failure.transportError }
+        defer { close(fd) }
+        try withAddress { address, length, _ in
+            guard connect(fd, address, length) == 0 else {
+                throw errno == ENOENT || errno == ECONNREFUSED ? Failure.unavailable : Failure.transportError
+            }
+        }
+        // Only a failed connect allows retry. Never replay a sent mutation.
+        try authenticate(fd, timeout: 30)
+        try writeMessage(request, to: fd)
+        shutdown(fd, SHUT_WR)
+        return try readMessage(fd, limit: 65536, timeout: 30)
+    }
+
+    private static func authenticate(_ fd: Int32, timeout: Int) throws {
+        var seconds = timeval(tv_sec: timeout, tv_usec: 0)
+        var on: Int32 = 1
+        let length = socklen_t(MemoryLayout<timeval>.size)
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, 4) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &seconds, length) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &seconds, length) == 0 else { throw Failure.transportError }
+
+        var token = audit_token_t()
+        var size = socklen_t(MemoryLayout.size(ofValue: token))
+        var uid: uid_t = 0
+        var gid: gid_t = 0
+        guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid(),
+              getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0,
+              size == MemoryLayout.size(ofValue: token) else { throw Failure.untrustedPeer }
+        let attributes = [kSecGuestAttributeAudit: Data(bytes: &token, count: Int(size))] as CFDictionary
+        var peer: SecCode?
+        var own: SecCode?
+        var identity: SecStaticCode?
+        var requirement: SecRequirement?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own,
+              SecCodeCopyStaticCode(own, [], &identity) == errSecSuccess, let identity,
+              SecCodeCopyDesignatedRequirement(identity, [], &requirement) == errSecSuccess, let requirement,
+              SecCodeCopyGuestWithAttributes(nil, attributes, [], &peer) == errSecSuccess, let peer,
+              SecCodeCheckValidity(peer, [], requirement) == errSecSuccess else { throw Failure.untrustedPeer }
+    }
+
+    private static func readMessage(_ fd: Int32, limit: Int, timeout: Int) throws -> Data {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            guard ContinuousClock.now < deadline else { throw Failure.timeout }
+            let count = read(fd, &buffer, buffer.count)
+            if count == 0 { break }
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else { throw errno == EAGAIN ? Failure.timeout : Failure.transportError }
+            guard data.count + count <= limit else { throw Failure.invalidRequest }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        guard !data.isEmpty else { throw Failure.transportError }
+        return data
+    }
+
+    private static func writeMessage(_ data: Data, to fd: Int32) throws {
+        try data.withUnsafeBytes { bytes in
+            var sent = 0
+            while sent < bytes.count {
+                let count = write(fd, bytes.baseAddress!.advanced(by: sent), bytes.count - sent)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw Failure.transportError }
+                sent += count
+            }
+        }
+    }
+}
+#endif

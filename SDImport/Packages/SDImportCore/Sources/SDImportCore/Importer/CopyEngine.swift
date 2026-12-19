@@ -392,6 +392,18 @@ public struct CopyEngine {
             && initial.st_mtimespec.tv_nsec == current.st_mtimespec.tv_nsec
     }
 
+    /// Compare live file contents, rejecting links, replacements and writes during verification.
+    public static func verifyCopy(source: URL, destination: URL, expectedSize: Int64) throws -> Bool {
+        guard let original = try fileInfo(at: source), let copy = try fileInfo(at: destination),
+              original.st_size == expectedSize, copy.st_size == expectedSize,
+              original.st_dev != copy.st_dev || original.st_ino != copy.st_ino else { return false }
+        let sourceDigest = try readDigest(at: source, identity: ImportCopyFileIdentity(original))
+        let copyDigest = try readDigest(at: destination, identity: ImportCopyFileIdentity(copy))
+        guard let current = try fileInfo(at: source), ImportCopyFileIdentity(original).matches(current),
+              unchangedFileContents(original, current) else { return false }
+        return sourceDigest == copyDigest
+    }
+
     static func readDigest(
         at url: URL, identity: ImportCopyFileIdentity? = nil, directoryFD: Int32 = AT_FDCWD,
         shouldCancel: () -> Bool = { Task.isCancelled }

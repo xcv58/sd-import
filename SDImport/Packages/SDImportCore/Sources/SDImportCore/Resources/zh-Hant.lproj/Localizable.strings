@@ -699,3 +699,9 @@
 "Outside the import plan" = "不在匯入計畫中";
 "Already present" = "已存在";
 "Other skipped files" = "其他略過的檔案";
+
+"Command-Line Access" = "命令列取用權限";
+"Read Only" = "唯讀";
+"Full Access" = "完整取用";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "選擇「唯讀」後，任何本機工具都能檢查所選檔案夾、輸入記錄和購買狀態。選擇「完整取用」後，工具也可直接輸入、取消操作和退出裝置，無須再次確認。";
+"Could not apply command-line access. Check the setting before restarting the app." = "無法套用命令列取用權限。請在重新啟動 App 前檢查此設定。";

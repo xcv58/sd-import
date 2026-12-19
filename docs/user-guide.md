@@ -112,6 +112,14 @@ the app manually and use `Import From Card...` if automatic prompting fails.
 
 Maintain backups and verify copied files before formatting a card.
 
+## Command-Line Access
+
+To let a local tool check folders, scan media, verify copies or read History
+and purchase status, choose **Settings → General → Command-Line Access → Read Only**.
+Full Access also allows imports, cancellation and ejection without a new prompt.
+Every local tool that can launch the app can use the selected level. Leave
+it Off unless you need automation. See the [command-line guide](cli.md).
+
 ## Keyboard Shortcuts
 
 - `Command-I`: open Import.

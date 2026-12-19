@@ -39,7 +39,7 @@ public final class ReimportSelectionCancellation: Sendable {
     }
 }
 
-public struct JobRepository {
+public struct JobRepository: Sendable {
     private let pool: DatabasePool
 
     public init(pool: DatabasePool) {
@@ -714,9 +714,13 @@ public struct JobRepository {
     public func updateJobImportPlan(
         jobID: String,
         destinationRoots: DestinationRoots?,
-        updates: [JobFilePlanUpdate]
+        updates: [JobFilePlanUpdate],
+        fromCLI: Bool = false
     ) throws {
         try pool.write { db in
+            if fromCLI {
+                try db.execute(sql: "UPDATE jobs SET from_cli = 1 WHERE job_id = ?", arguments: [jobID])
+            }
             if let destinationRoots {
                 try db.execute(
                     sql: """
@@ -809,8 +813,8 @@ public struct JobRepository {
                 volume_name, volume_uuid, location, photos_root, videos_root,
                 status, scanned_files, new_files, known_files, unsupported_files,
                 conflict_files, imported_files, skipped_files, failed_files,
-                summary_json_path, summary_markdown_path, app_version, volume_mount_path, rescan_of_job_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                summary_json_path, summary_markdown_path, app_version, volume_mount_path, rescan_of_job_id, from_cli
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             arguments: [
                 job.id,
@@ -836,7 +840,8 @@ public struct JobRepository {
                 job.summaryMarkdownPath,
                 job.appVersion,
                 job.volumeMountPath,
-                job.rescanOfJobID
+                job.rescanOfJobID,
+                job.fromCLI
             ]
         )
     }
@@ -912,7 +917,8 @@ public struct JobRepository {
             appVersion: row["app_version"],
             volumeMountPath: row["volume_mount_path"],
             rescanOfJobID: row["rescan_of_job_id"],
-            localTracking: localTracking
+            localTracking: localTracking,
+            fromCLI: row["from_cli"]
         )
     }
 

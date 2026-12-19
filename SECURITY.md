@@ -31,6 +31,10 @@ photos, private videos, or full card images.
 
 - Public app distribution, updates, and purchases are handled through the Mac
   App Store. The App Store app is sandboxed.
+- [Command-Line Access](docs/cli.md) is off by default. Any local tool can
+  invoke the signed client once enabled. The app checks the selected access
+  level and existing folder grants. Only the app starts imports, and Full
+  Access permits unattended copying and ejection.
 - Signing keys, Apple credentials, and GitHub tokens must stay outside the
   repository.
 - SD Card Import copies media without deleting, moving, or renaming the originals.

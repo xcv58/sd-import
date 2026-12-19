@@ -4,6 +4,9 @@ import SDImportCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+#if SDIMPORT_MAC_APP_STORE
+        if CommandLine.arguments.contains("--cli-host") { return }
+#endif
         NSApp.activate()
     }
 
