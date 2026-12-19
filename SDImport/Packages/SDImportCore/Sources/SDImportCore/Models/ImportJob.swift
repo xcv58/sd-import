@@ -32,6 +32,7 @@ public struct ImportJob: Identifiable, Hashable, Codable, Sendable {
     public var summaryMarkdownPath: String?
     public var appVersion: String?
     public let localTracking: LocalTracking?
+    public let fromCLI: Bool?
 
     public var isImportHistoryEntry: Bool {
         status != .scanned
@@ -69,7 +70,8 @@ public struct ImportJob: Identifiable, Hashable, Codable, Sendable {
         appVersion: String? = nil,
         volumeMountPath: String? = nil,
         rescanOfJobID: String? = nil,
-        localTracking: LocalTracking? = nil
+        localTracking: LocalTracking? = nil,
+        fromCLI: Bool? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -96,5 +98,6 @@ public struct ImportJob: Identifiable, Hashable, Codable, Sendable {
         self.summaryMarkdownPath = summaryMarkdownPath
         self.appVersion = appVersion
         self.localTracking = localTracking
+        self.fromCLI = fromCLI
     }
 }

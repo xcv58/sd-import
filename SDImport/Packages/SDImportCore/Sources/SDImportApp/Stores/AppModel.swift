@@ -778,6 +778,8 @@ final class AppModel: ObservableObject {
     @Published var destinationLayout: ImportDestinationLayout
     @Published var folderGrouping: ImportFolderGrouping
     @Published var importDefaults: ImportDefaults
+    // Settings binds its text fields directly to importDefaults, before validation.
+    private var savedImportDefaults: ImportDefaults?
     @Published var themePreference: AppThemePreference
     @Published var mediaContentProfile: MediaContentProfile?
     @Published var photoPairSummary: PhotoPairSummary?
@@ -817,6 +819,7 @@ final class AppModel: ObservableObject {
     @Published var currentSummary: ScanSummary? {
         didSet {
             if currentSummary?.jobID != oldValue?.jobID {
+                singleScanReview = nil
                 hiddenPreviewSessions = [:]
                 importFileSelection = .init()
             }
@@ -861,6 +864,15 @@ final class AppModel: ObservableObject {
         }
     }
     var currentResult: ImportResult? { currentImportReceipt?.result }
+    var currentImportCounts: (copied: Int, failed: Int) {
+        if let result = currentResult { return (result.importedFiles, result.failedFiles) }
+        if let progress = importProgress { return (progress.importedFiles, progress.failedFiles) }
+        // Interruptions clear the live receipt. Never report the last job during a new scan.
+        if importAttempt == nil, let id = currentSummary?.jobID, let job = jobs.first(where: { $0.id == id }) {
+            return (job.importedFiles, job.failedFiles)
+        }
+        return (0, 0)
+    }
     @Published var importProgress: ImportProgress?
     @Published var jobs: [ImportJob] = [] {
         didSet {
@@ -1002,7 +1014,7 @@ final class AppModel: ObservableObject {
             )
         }
     }
-    @Published private var importAttempt: ImportWorkspaceAttempt?
+    @Published private(set) var importAttempt: ImportWorkspaceAttempt?
     var isWorking: Bool { importAttempt.map { $0.operation != .eject } ?? false }
     var canCancelReimportSelection: Bool { reimportSelectionCancellation?.canCancel == true }
     var isEjectingSource: Bool { importAttempt?.operation == .eject }
@@ -1061,6 +1073,7 @@ final class AppModel: ObservableObject {
     private var hiddenRecentPaths: Set<String> = []
     private var workflowProfileWasManuallyChosenForCurrentJob = false
     private var singleScanMount: (jobID: String, volume: MountedVolume)?
+    private var singleScanReview: (sources: [String: ReviewedFileIdentity], draft: ImportDraft)?
     private var manualMountOffer: (id: UUID, path: String, unmounted: Bool)?
     @Published private var jobsRequiringRescan: Set<String> = []
     var isShowingScanBothResults: Bool {
@@ -1219,7 +1232,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func bootstrap(at suppliedStateURL: URL? = nil, startsRuntimeServices: Bool = true) {
+    func bootstrap(at suppliedStateURL: URL? = nil, startsRuntimeServices: Bool = true, startsBackgroundServices: Bool = true) {
         do {
             let stateURL = try suppliedStateURL ?? DatabasePoolFactory.defaultApplicationSupportDirectory()
             try FileManager.default.createDirectory(at: stateURL, withIntermediateDirectories: true)
@@ -1284,11 +1297,13 @@ final class AppModel: ObservableObject {
             if clearUnauthorizedAppStoreDestinationDefaults() {
                 _ = savePreferences()
             }
+            savedImportDefaults = importDefaults
             recoverInterruptedImports(databaseURL: databaseURL)
             refreshAvailableSourceVolumes()
             validatePaths()
             validateDefaultPaths()
             refreshHistory()
+            guard startsBackgroundServices else { return }
             loginItem.invalidateApplicationOwnershipCache()
             refreshBackgroundPromptHealth()
             do {
@@ -1340,6 +1355,7 @@ final class AppModel: ObservableObject {
     func savePreferences(
         refreshFolderBookmarks: Bool = false,
         folderBookmarkPurposes: Set<BookmarkPurpose>? = nil,
+        selectedDestination: BookmarkPurpose? = nil,
         persistAutoPromptPreference: Bool = false
     ) -> Bool {
         settingsFeedback = nil
@@ -1354,13 +1370,18 @@ final class AppModel: ObservableObject {
                 return false
             }
         }
+        // An unrelated preference save must not commit pending or rejected folder edits.
+        var importDefaults = self.importDefaults
+        if AppDistribution.current == .macAppStore, !refreshFolderBookmarks, let savedImportDefaults {
+            if selectedDestination != .photos { importDefaults.photosPath = savedImportDefaults.photosPath }
+            if selectedDestination != .videos { importDefaults.videosPath = savedImportDefaults.videosPath }
+        }
         do {
+            let configuration = currentConfiguration(using: importDefaults)
             if persistAutoPromptPreference {
-                try settingsRepository?.saveConfiguration(currentConfiguration())
+                try settingsRepository?.saveConfiguration(configuration)
             } else {
-                try settingsRepository?.saveConfigurationPreservingAutoPromptPreference(
-                    currentConfiguration()
-                )
+                try settingsRepository?.saveConfigurationPreservingAutoPromptPreference(configuration)
             }
         } catch {
             setLocalizedStatusMessage { L10n.tr("Could not save settings: \(Self.errorMessage(for: error))") }
@@ -1386,10 +1407,6 @@ final class AppModel: ObservableObject {
         defaults.set(importDefaults.folderGrouping.rawValue, forKey: DefaultsKeys.folderGrouping)
         defaults.set(themePreference.rawValue, forKey: DefaultsKeys.themePreference)
 
-        guard !bookmarkPurposes.isEmpty else {
-            return true
-        }
-
         do {
             for purpose in bookmarkPurposes {
                 try saveFolderBookmark(purpose, path: folderPath(for: purpose))
@@ -1401,6 +1418,7 @@ final class AppModel: ObservableObject {
             setSettingsFeedbackFromStatus(role: .error)
             return AppDistribution.current != .macAppStore
         }
+        savedImportDefaults = importDefaults
         return true
     }
 
@@ -1538,7 +1556,7 @@ final class AppModel: ObservableObject {
         }
         importDefaults.photosPath = url.path
         defaultDestinationPathDidChange()
-        savePreferences()
+        savePreferences(selectedDestination: .photos)
     }
 
     func chooseDefaultVideosFolder() {
@@ -1550,7 +1568,7 @@ final class AppModel: ObservableObject {
         }
         importDefaults.videosPath = url.path
         defaultDestinationPathDidChange()
-        savePreferences()
+        savePreferences(selectedDestination: .videos)
     }
 
     func refreshAvailableSourceVolumes(
@@ -1998,6 +2016,85 @@ final class AppModel: ObservableObject {
             }
     }
 
+#if SDIMPORT_MAC_APP_STORE
+    func cliDestinationPermissions(forPreparation: Bool) -> (photos: Bool, videos: Bool) {
+        guard forPreparation else {
+            return (photosValidation.isUsable && !destinationNeedsAccess(photosValidation),
+                    videosValidation.isUsable && !destinationNeedsAccess(videosValidation))
+        }
+        guard let savedImportDefaults, savedImportDefaults == importDefaults else { return (false, false) }
+        // A completed job can still hold one-time grants. Check the bookmarks that
+        // prepare will restore without releasing any access used by the live review.
+        var access = [BookmarkPurpose.photos, .videos].compactMap {
+            try? bookmarkStore?.beginAccess(purpose: $0, staleBookmarkHandling: .requireNewSelection)
+        }
+        if let source = folderAccesses[.source] { access.append(source) }
+        func usable(_ path: String) -> Bool {
+            let validation = PathValidator().validate(path: path, purpose: .destination)
+            let url = URL(fileURLWithPath: validation.expandedPath, isDirectory: true)
+            return validation.isUsable && access.contains { $0.isActive && Self.isSameOrDescendant(url, of: $0.url) }
+        }
+        return (usable(savedImportDefaults.photosPath), usable(savedImportDefaults.videosPath))
+    }
+
+    func cliFolderAccesses(verifying jobID: String?) -> [SecurityScopedResourceAccess] {
+        var access = Array(folderAccesses.values)
+        // A retry can finish a recording in a one-time folder outside the saved library.
+        if let jobID, let rescanContext, rescanContext.jobID == jobID {
+            access += rescanContext.access
+        }
+        return access.filter(\.isActive)
+    }
+
+    var cliWorkspaceAvailable: Bool {
+        hasCompletedOnboarding && scanBothSession == nil && previousScanBothSession == nil
+            && pendingMountPrompt == nil && blockedRescanFolder == nil && rescanAccessError == nil
+            && !purchaseManager.isShowingPurchase && NSApp.modalWindow == nil && NSApp.keyWindow?.attachedSheet == nil
+    }
+
+    // No panels, mount selection, or permission prompts from an unattended request.
+    func prepareFromCLI(retrying job: ImportJob?) -> String? {
+        guard cliWorkspaceAvailable, !isWorking, !isEjectingSource, let databaseURL,
+              importDefaults == savedImportDefaults,
+              !portableImportReceiptsEnabled, sourceValidation.isUsable, !sourceNeedsAccess else { return nil }
+        let path = sourceValidation.expandedPath
+        var recovery: RescanContext?
+        if let job {
+            guard job.canRetryImport, job.mountPath == path,
+                  let context = prepareRescan(job.id, sourcePath: path, allowsPrompt: false) else { return nil }
+            recovery = context
+        }
+        // Settings can change while the source page or an unedited duplicate review is open.
+        // Resolve any retry grants above before releasing one-time destination access.
+        workflowProfileWasManuallyChosenForCurrentJob = false
+        resetImportDraftFromDefaults()
+        return startScan(at: path, databaseURL: databaseURL, recovering: recovery)
+    }
+
+    var canRefreshDuplicateReview: Bool {
+        guard let id = currentSummary?.jobID, !needsRescan(id),
+              singleScanReview?.draft == currentImportDraft else { return false }
+        return previewRows.allSatisfy { row in
+            switch row.disposition {
+            case .known, .alreadyExists, .unsupported: !row.reimportRequested
+            default: false
+            }
+        }
+    }
+
+    func canRestartCancelledPreparation(jobID: String?) -> Bool {
+        guard let jobID, currentSummary?.jobID == jobID,
+              singleScanReview?.draft == currentImportDraft, rescanContext == nil,
+              let job = jobs.first(where: { $0.id == jobID }) else { return false }
+        return job.fromCLI == true && job.status == .cancelled && job.startedAt == nil
+    }
+
+    func cliCopyRecords(for jobID: String) throws -> (@Sendable () throws -> [JobFileRecord])? {
+        guard let jobRepository, try jobRepository.hasCopiedFiles(jobID: jobID) else { return nil }
+        return { try jobRepository.fetchJobFiles(jobID: jobID).filter { $0.copyStatus == .copied } }
+    }
+#endif
+
     func scan() {
         guard !isWorking, !isEjectingSource else {
             statusMessage = L10n.tr("Finish the current scan or import first")
@@ -2057,11 +2154,12 @@ final class AppModel: ObservableObject {
         return validation.expandedPath
     }
 
+    @discardableResult
     private func startScan(
         at cardPath: String,
         databaseURL: URL,
         recovering: RescanContext? = nil
-    ) {
+    ) -> String {
         retainPendingScanBothResults()
         savePreferences()
         scanBothSession = nil
@@ -2105,9 +2203,7 @@ final class AppModel: ObservableObject {
                     jobRepository: repositories.jobRepository,
                     dedupeRepository: repositories.dedupeRepository
                 )
-                let summary = try scanner.scan(request) {
-                    Task.isCancelled
-                }
+                let (summary, sources) = try scanner.scanForReview(request) { Task.isCancelled }
                 try Task.checkCancellation()
                 let jobs = try repositories.jobRepository.listImportHistoryJobs(limit: 100)
                 let files = try repositories.jobRepository.fetchJobFiles(jobID: summary.jobID)
@@ -2132,6 +2228,7 @@ final class AppModel: ObservableObject {
                         insta360Recovery: insta360Recovery,
                         rescanContext: recovering.map { RescanContext(jobID: summary.jobID, access: $0.access) }
                     )
+                    self.singleScanReview = (sources, self.currentImportDraft)
                     if let warning = summary.portableReceiptWarning {
                         self.setLocalizedStatusMessage {
                             let localizedWarning = L10n.portableReceiptWarning(
@@ -2211,6 +2308,7 @@ final class AppModel: ObservableObject {
                 importLogger.error("Scan failed errorType=\(String(describing: type(of: error)), privacy: .public)")
             }
         }
+        return request.jobID
     }
 
     private func retainPendingScanBothResults() {
@@ -2725,7 +2823,7 @@ final class AppModel: ObservableObject {
             && insta360RescanRecovery?.includes(sourcePath: row.sourcePath) != true
     }
 
-    func importCurrentJob() {
+    func importCurrentJob(fromCLI: Bool = false) {
         guard !isWorking, !isEjectingSource else {
             statusMessage = L10n.tr("Finish the current scan or import first")
             return
@@ -2781,7 +2879,7 @@ final class AppModel: ObservableObject {
         }
         startImport(
             jobID: jobID, databaseURL: databaseURL, builder: plan.builder, approvedPlans: plan.files,
-            reviewedExistingCopies: existingCopies
+            reviewedExistingCopies: existingCopies, fromCLI: fromCLI
         )
     }
 
@@ -3075,11 +3173,15 @@ final class AppModel: ObservableObject {
         builder: ImportPlanBuilder,
         approvedPlans: [ImportFilePlan],
         reviewedDestinations: ReviewedImportDestinations? = nil,
-        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil
+        reviewedExistingCopies: ReviewedImportDestinations.ExistingCopies? = nil,
+        fromCLI: Bool = false
     ) {
         let scanBothEntry = scanBothSession?.entry(for: jobID)
         let isScanBothImport = scanBothEntry != nil
-        let reviewedSourceFiles = scanBothEntry?.reviewedSourceFiles
+        guard let reviewedSourceFiles = scanBothEntry?.reviewedSourceFiles ?? singleScanReview?.sources else {
+            requireRescan(for: jobID)
+            return
+        }
         let startedApproval = scanBothEntry?.confirmation
         let previouslyVerifiedCopies = scanBothSession?.entries.compactMap { entry -> EarlierDestinationApproval? in
             guard let jobID = entry.jobID, let copies = entry.verifiedDestinationCopies else { return nil }
@@ -3118,6 +3220,7 @@ final class AppModel: ObservableObject {
         let reviewedSourcePath = currentSummary?.mountPath
         let destinationCapacity = self.destinationCapacity
         let observeCopyProgress = self.observeCopyProgress
+        let cliJobRepository = fromCLI ? jobRepository : nil
         let retainedAccess = (
             Array(folderAccesses.values) + (isScanBothImport ? scanBothDestinationAccess : [])
                 + [scanBothSourceAccess].compactMap { $0 } + (rescanContext?.access ?? [])
@@ -3173,18 +3276,20 @@ final class AppModel: ObservableObject {
                             let history = reviewedSourcePath.map { sourcePath in
                                 isScanBothImport ? engine.refreshedReviewHistory(files: files, sourcePath: sourcePath) : [:]
                             } ?? [:]
+                            guard ReviewedFileIdentity.matchesSources(
+                                of: approvedPlans, files: files, scanned: reviewedSourceFiles
+                            ) else {
+                                throw SDImportError.reviewedSourceChanged
+                            }
                             guard builder.plans(files: files, refreshedHistory: history) == approvedPlans else {
-                                if let reviewedSourceFiles,
-                                   !ReviewedFileIdentity.matchesSources(of: approvedPlans, files: files, scanned: reviewedSourceFiles) {
-                                    throw SDImportError.reviewedSourceChanged
-                                }
                                 throw SDImportError.reviewedDestinationChanged
                             }
                             if Task.isCancelled { throw SDImportError.cancelled }
                             try repositories.jobRepository.updateJobImportPlan(
                                 jobID: jobID,
                                 destinationRoots: builder.roots,
-                                updates: approvedPlans.compactMap(\.update)
+                                updates: approvedPlans.compactMap(\.update),
+                                fromCLI: fromCLI
                             )
                         },
                         jobID: jobID,
@@ -3281,7 +3386,7 @@ final class AppModel: ObservableObject {
                     } else {
                         self.isRunningScanBothImports = false
                     }
-                    if finishedSuccessfully, self.importUIPhase == .completed {
+                    if finishedSuccessfully, self.importUIPhase == .completed, !fromCLI {
                         self.autoEjectAfterImport(result)
                     }
                 }
@@ -3337,6 +3442,13 @@ final class AppModel: ObservableObject {
                     self.finishImportAttempt(attemptID, event: .cancelled)
                 }
             } catch let error as SDImportError where error == .cancelled || error == .sourceVolumeUnavailable {
+                if error == .cancelled, let cliJobRepository {
+                    do {
+                        try cliJobRepository.recordCancelledCLIPreparation(jobID: jobID)
+                    } catch {
+                        importLogger.error("Could not save CLI cancellation jobID=\(jobID, privacy: .private)")
+                    }
+                }
                 let snapshot = try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID)
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
@@ -3383,7 +3495,7 @@ final class AppModel: ObservableObject {
                 importLogger.notice("Import cancelled jobID=\(jobID, privacy: .private)")
             } catch {
                 let cleanupWarning = (error as? SDImportError).flatMap { $0.isCopyCleanupWarning ? $0 : nil }
-                let snapshot = isScanBothImport || cleanupWarning != nil
+                let snapshot = fromCLI || isScanBothImport || cleanupWarning != nil
                     ? try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID) : nil
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }
@@ -3400,13 +3512,13 @@ final class AppModel: ObservableObject {
                     }
                     self.setLocalizedStatusMessage(render)
                     let message = self.statusMessage
+                    if let snapshot {
+                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
+                    }
                     self.finishImportAttempt(
                         attemptID, event: .failed(operation: failedOperation, message: message),
                         failureRenderer: render, cleanupWarning: cleanupWarning
                     )
-                    if let snapshot {
-                        self.updateHistoryAfterInterruption(jobID: jobID, jobs: snapshot.jobs, files: snapshot.files)
-                    }
                     self.scanBothSession?.recordInterruptedImport(
                         jobID: jobID, files: snapshot?.files, message: self.statusMessage,
                         render: self.statusMessageRenderer, includeEmptyReceipt: cleanupWarning != nil
@@ -3466,11 +3578,11 @@ final class AppModel: ObservableObject {
     }
 
     private func updateHistoryAfterInterruption(jobID: String, jobs: [ImportJob], files: [JobFileRecord]) {
-        self.jobs = jobs
-        guard selectedJobID == jobID else { return }
         historyRefreshTask?.cancel()
         historyRefreshTask = nil
         isHistoryLoading = false
+        self.jobs = jobs
+        guard selectedJobID == jobID else { return }
         historyDetailTask?.cancel()
         historyDetailTask = nil
         selectedJobFiles = files
@@ -3874,12 +3986,9 @@ final class AppModel: ObservableObject {
                     jobRepository: repositories.jobRepository,
                     dedupeRepository: repositories.dedupeRepository
                 )
-                var reviewedSources: [String: ReviewedFileIdentity] = [:]
-                let summary = try scanner.scan(request, recordReviewedSource: { path, identity in
-                    reviewedSources[path] = identity
-                }, shouldCancel: { Task.isCancelled })
+                let scan = try scanner.scanForReview(request) { Task.isCancelled }
                 try Task.checkCancellation()
-                return (summary, reviewedSources)
+                return scan
             }
             let (summary, reviewedSources) = try await withTaskCancellationHandler {
                 try await worker.value
@@ -5281,7 +5390,7 @@ final class AppModel: ObservableObject {
         startScan(at: cardPath, databaseURL: databaseURL, recovering: context)
     }
 
-    private func prepareRescan(_ jobID: String, sourcePath: String) -> RescanContext? {
+    private func prepareRescan(_ jobID: String, sourcePath: String, allowsPrompt: Bool = true) -> RescanContext? {
         let belongsToSession = scanBothSession?.entry(for: jobID) != nil
         // The check below matches live grants to destination folders across rescans.
         let previousAccess = rescanContext?.access ?? []
@@ -5326,6 +5435,7 @@ final class AppModel: ObservableObject {
             missingFolders[suggested, default: []].append(folder)
         }
         guard !missingFolders.isEmpty else { return context() }
+        guard allowsPrompt else { return nil }
 
         let alert = NSAlert()
         alert.messageText = L10n.tr("Allow Access to Original Destinations")
@@ -6307,7 +6417,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func currentConfiguration() -> AppConfiguration {
+    private func currentConfiguration(using savedDefaults: ImportDefaults? = nil) -> AppConfiguration {
+        let importDefaults = savedDefaults ?? self.importDefaults
         let validator = PathValidator()
         let defaultPhotosValidation = validator.validate(
             path: importDefaults.photosPath,
@@ -6378,7 +6489,7 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    private func retainSelectedFolderAccess(
+    func retainSelectedFolderAccess(
         _ purpose: BookmarkPurpose,
         url: URL,
         persistBookmark: Bool

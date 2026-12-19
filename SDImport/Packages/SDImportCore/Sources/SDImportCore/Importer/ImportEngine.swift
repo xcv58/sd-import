@@ -358,6 +358,12 @@ public struct ImportEngine {
                           Insta360RescanRecovery.matchesSource(file, at: candidate, using: copyEngine)
                     else {
                         if shouldCancel() { throw SDImportError.cancelled }
+                        // A changed original also fails the lens comparison. Preserve any
+                        // committed sibling and require a rescan instead of changing folders.
+                        if let reviewedSourceFiles,
+                           reviewedSourceFiles[file.sourcePath]?.matches(path: file.sourcePath) != true {
+                            try stopForPlanChange(.reviewedSourceChanged)
+                        }
                         throw SDImportError.insta360RescanCopyChanged
                     }
                     continue
@@ -458,6 +464,11 @@ public struct ImportEngine {
         }
 
         let spaceCheck = try destinationSpaceChecker.check(files: filesNeedingDestinationSpace)
+        // Single-source preparation can take time on a large card. Leave the start
+        // time empty if cancellation arrived before the first copy could begin.
+        if reviewedDestinations == nil, reviewedSourceFiles != nil, shouldCancel() {
+            throw SDImportError.cancelled
+        }
         if let failure = spaceCheck.failures.first {
             throw SDImportError.insufficientDestinationSpace(
                 path: failure.displayPath,
@@ -877,7 +888,24 @@ public struct ImportEngine {
         }
 
         if reviewedExistingCopies != nil || reviewedDestinations != nil {
-            try verifyReviewedDestinationSkips()
+            do {
+                try verifyReviewedDestinationSkips()
+            } catch SDImportError.cancelled {
+                // Copies are already committed. Finalize totals without resetting any file.
+                try cancelImport()
+            }
+        }
+        // Single-source imports have no Scan Both destination approval. Recheck the originals
+        // behind their skips, including duplicates discovered while the import was running.
+        if reviewedDestinations == nil, let reviewedSourceFiles {
+            for file in allFilesAtStart {
+                let reviewedSkip = file.decision == .known && file.copyStatus == .skipped
+                    && file.error.flatMap(ImportPlanExclusion.init(rawValue:)) == nil
+                guard reviewedSkip || completedStatusBySourcePath[file.sourcePath] == .skipped else { continue }
+                guard reviewedSourceFiles[file.sourcePath]?.matches(path: file.sourcePath) == true else {
+                    try stopForPlanChange(.reviewedSourceChanged)
+                }
+            }
         }
         if reviewedDestinations != nil, failedFiles == 0 {
             do {

@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 public enum SchemaMigrator {
-    public static let currentUserVersion: Int32 = 11
+    public static let currentUserVersion: Int32 = 12
     public static let initialMigrationIdentifier = "v1_initial_schema"
     public static let identityScopedFingerprintMigrationIdentifier = "v2_identity_scoped_fingerprints"
     public static let knownFileSourceMigrationIdentifier = "v3_known_file_source"
@@ -180,6 +180,11 @@ public enum SchemaMigrator {
                     WHERE job_id = ? AND EXISTS (SELECT 1 FROM unverified_copy_paths WHERE key = ?)
                     """, arguments: [jobID, ConflictResolver.destinationKey(URL(fileURLWithPath: path))])
             }
+            try db.execute(sql: "PRAGMA user_version = 11")
+        }
+
+        migrator.registerMigration("v12_cli_origin") { db in
+            try db.execute(sql: "ALTER TABLE jobs ADD COLUMN from_cli INTEGER")
             try db.execute(sql: "PRAGMA user_version = \(Self.currentUserVersion)")
         }
 

@@ -6,6 +6,25 @@ import Testing
 
 @Suite("CopyEngine")
 struct CopyEngineTests {
+    @Test("content verification detects same-size changes and never treats the source as a copy")
+    func comparesIndependentCopies() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let copy = root.appendingPathComponent("copy")
+        try Data("photo".utf8).write(to: source)
+        try fm.copyItem(at: source, to: copy)
+        #expect(try CopyEngine.verifyCopy(source: source, destination: copy, expectedSize: 5))
+        #expect(try !CopyEngine.verifyCopy(source: source, destination: source, expectedSize: 5))
+        try Data("other".utf8).write(to: copy)
+        #expect(try !CopyEngine.verifyCopy(source: source, destination: copy, expectedSize: 5))
+        let link = root.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: source)
+        #expect((try? CopyEngine.verifyCopy(source: source, destination: link, expectedSize: 5)) != true)
+    }
+
     @Test("an opened source must still match the reviewed timestamp")
     func rejectsChangedReviewedSource() throws {
         let fm = FileManager.default

@@ -39,7 +39,7 @@ public final class ReimportSelectionCancellation: Sendable {
     }
 }
 
-public struct JobRepository {
+public struct JobRepository: Sendable {
     private let pool: DatabasePool
 
     public init(pool: DatabasePool) {
@@ -230,6 +230,16 @@ public struct JobRepository {
             """))
     }
 
+    /// A failed multi-file recording can still contain an individually copied lens file.
+    public func hasCopiedFiles(jobID: String) throws -> Bool {
+        try pool.read { db in
+            try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM job_files WHERE job_id = ? AND copy_status = ?)",
+                arguments: [jobID, CopyStatus.copied.databaseValue]
+            ) ?? false
+        }
+    }
+
     public func hasUnresolvedCopies(jobID: String) throws -> Bool {
         try pool.read { db in
             try Bool.fetchOne(
@@ -262,6 +272,25 @@ public struct JobRepository {
 
     public func pendingFilesForImport(jobID: String) throws -> [JobFileRecord] {
         try fetchJobFiles(jobID: jobID).filter(\.isPendingImport)
+    }
+
+    /// An accepted CLI import may be cancelled before the engine enters its copy loop.
+    /// Leave started jobs and any concurrent recovery to their existing finalizers.
+    public func recordCancelledCLIPreparation(jobID: String) throws {
+        _ = try withImportLock(jobID: jobID) {
+            try pool.write { db in
+                try db.execute(
+                    sql: """
+                    UPDATE jobs SET status = ?, completed_at = ?, from_cli = 1
+                    WHERE job_id = ? AND status = ? AND started_at IS NULL
+                    """,
+                    arguments: [
+                        ImportJobStatus.cancelled.databaseValue, DateCoding.string(from: Date()),
+                        jobID, ImportJobStatus.scanned.databaseValue
+                    ]
+                )
+            }
+        }
     }
 
     public func updateJobStatus(
@@ -714,9 +743,13 @@ public struct JobRepository {
     public func updateJobImportPlan(
         jobID: String,
         destinationRoots: DestinationRoots?,
-        updates: [JobFilePlanUpdate]
+        updates: [JobFilePlanUpdate],
+        fromCLI: Bool = false
     ) throws {
         try pool.write { db in
+            if fromCLI {
+                try db.execute(sql: "UPDATE jobs SET from_cli = 1 WHERE job_id = ?", arguments: [jobID])
+            }
             if let destinationRoots {
                 try db.execute(
                     sql: """
@@ -809,8 +842,8 @@ public struct JobRepository {
                 volume_name, volume_uuid, location, photos_root, videos_root,
                 status, scanned_files, new_files, known_files, unsupported_files,
                 conflict_files, imported_files, skipped_files, failed_files,
-                summary_json_path, summary_markdown_path, app_version, volume_mount_path, rescan_of_job_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                summary_json_path, summary_markdown_path, app_version, volume_mount_path, rescan_of_job_id, from_cli
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             arguments: [
                 job.id,
@@ -836,7 +869,8 @@ public struct JobRepository {
                 job.summaryMarkdownPath,
                 job.appVersion,
                 job.volumeMountPath,
-                job.rescanOfJobID
+                job.rescanOfJobID,
+                job.fromCLI
             ]
         )
     }
@@ -912,7 +946,8 @@ public struct JobRepository {
             appVersion: row["app_version"],
             volumeMountPath: row["volume_mount_path"],
             rescanOfJobID: row["rescan_of_job_id"],
-            localTracking: localTracking
+            localTracking: localTracking,
+            fromCLI: row["from_cli"]
         )
     }
 

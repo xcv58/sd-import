@@ -20,6 +20,17 @@ are retained for reference.
 - Release mode: Manual release after approval
 - Copyright: `2026 Jenny Media LLC`
 
+## Version 1.4 macOS draft
+
+Primary localization: English (U.S.).
+
+### What’s New
+
+- Automate imports from Terminal or scripts using the folders you’ve selected in SD Card Import.
+- Choose Read Only to scan cards, check progress, and verify copies, or Full Access to start, cancel, and retry imports.
+- Find imports started from the command line in History with the new CLI label.
+- Command-line access is off by default and can be turned on in Settings under General.
+
 ## Version 1.3 macOS draft
 
 Primary localization: English (U.S.). Release mode: manual after approval.

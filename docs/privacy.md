@@ -14,6 +14,15 @@ preferences through macOS UserDefaults. Stored records can include folder
 paths, security-scoped bookmarks, import counts, timestamps, and file records.
 Imported media stays in the destinations you choose.
 
+## Optional Command-Line Access
+
+Command-Line Access is off by default. When enabled, local tools can request
+folder readiness, inventory and verification counts, recent import summaries,
+and trial and purchase status. Full Access also allows those tools to start
+imports, cancel CLI operations and request ejection without another prompt.
+The app processes commands locally. Tools you run may have their own privacy
+practices.
+
 ## Optional Portable Import Receipts
 
 When enabled, portable receipts create or append

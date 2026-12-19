@@ -82,6 +82,16 @@ public struct MediaScanner {
         try scan(request, recordReviewedSource: nil, shouldCancel: shouldCancel)
     }
 
+    public func scanForReview(
+        _ request: ScanRequest, shouldCancel: () -> Bool
+    ) throws -> (summary: ScanSummary, sources: [String: ReviewedFileIdentity]) {
+        var sources: [String: ReviewedFileIdentity] = [:]
+        let summary = try scan(request, recordReviewedSource: { path, identity in
+            sources[path] = identity
+        }, shouldCancel: shouldCancel)
+        return (summary, sources)
+    }
+
     public func scan(
         _ request: ScanRequest,
         recordReviewedSource: ((String, ReviewedFileIdentity) -> Void)?,

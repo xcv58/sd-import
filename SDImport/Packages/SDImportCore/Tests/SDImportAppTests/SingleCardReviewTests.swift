@@ -1,13 +1,208 @@
 import Foundation
 import os
 import SDImportCommerce
-import SDImportCore
+@testable import SDImportCore
 import Testing
 
 @testable import SDImportApp
 
 @MainActor
 struct SingleCardReviewTests {
+    @Test("Replacing a reviewed source cannot copy or register the replacement under the original fingerprint",
+          arguments: [false, true])
+    func replacedSourceRequiresRescan(afterPreflight: Bool) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let pending = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(files: [("A.jpg", date)], observeCopyProgress: { progress in
+            guard progress.currentDestinationPath != nil else { return }
+            pending.withLock { url in
+                guard let source = url, progress.currentSourcePath == source.path else { return }
+                url = nil
+                do {
+                    try replace(source, with: Data("B.jpg".utf8))
+                } catch {
+                    Issue.record("Could not replace the source before opening it: \(error)")
+                }
+            }
+        })
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        let row = try #require(model.previewRows.first)
+        let original = URL(fileURLWithPath: row.sourcePath)
+        let bytes = try Data(contentsOf: original)
+        @Sendable func replace(_ source: URL, with data: Data) throws {
+            try data.write(to: source, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: source.path)
+        }
+        if afterPreflight {
+            pending.withLock { $0 = original }
+        } else {
+            try replace(original, with: Data("B.jpg".utf8))
+        }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(try Data(contentsOf: original) == Data("B.jpg".utf8))
+        #expect(model.importUIPhase == .review)
+        #expect(model.needsRescan(jobID))
+        #expect(!model.canImportPlannedFiles)
+        let rejectedPath = try #require(row.destinationPath)
+        #expect(!FileManager.default.fileExists(atPath: rejectedPath))
+
+        try replace(original, with: bytes)
+        try await fixture.scan()
+        try #require(model.photosPath == fixture.destination.path)
+        #expect(model.previewTotals.copyFiles == 1)
+        let plannedPath = try #require(model.previewRows.first?.destinationPath)
+        try #require(plannedPath.hasPrefix(fixture.destination.path + "/"))
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.currentResult?.importedFiles == 1)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: plannedPath)) == bytes)
+    }
+
+    @Test("A failed CLI direct write is immediately visible and retryable in History")
+    func failedCLIWritePublishesHistory() async throws {
+        let fixture = try SingleCardReviewFixture(files: [("A.jpg", Date())], makeCopyEngine: { source in
+            CopyEngine(sourceDirectory: source, canRenameExclusively: { _ in false }, writeBytes: { _, _, _ in
+                errno = ENOSPC
+                return -1
+            })
+        })
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.importUIPhase == .failed)
+        let job = try #require(model.jobs.first { $0.id == jobID })
+        #expect(job.status == .failed)
+        #expect(job.fromCLI == true)
+        #expect(job.canRetryImport)
+        #expect(model.currentImportCounts.failed == job.failedFiles)
+    }
+
+    @Test("Idle CLI status keeps the copies committed before cancellation until the next job")
+    func cancelledCLIImportKeepsCounts() async throws {
+        let fixture = try SingleCardReviewFixture(
+            files: [("A.jpg", Date()), ("B.jpg", Date())],
+            observeCopyProgress: { progress in
+                if progress.importedFiles == 1 && progress.currentSourcePath == nil {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.importUIPhase == .cancelled)
+        #expect(model.currentResult == nil)
+        #expect(model.importProgress == nil)
+        let job = try #require(model.jobs.first { $0.id == jobID })
+        #expect(job.importedFiles == 1)
+        #expect(model.currentImportCounts.copied == job.importedFiles)
+        model.importAnotherCard()
+        #expect(model.currentImportCounts.copied == 0)
+    }
+
+    @Test("Cancelling during the final capacity check keeps a fresh CLI job unstarted")
+    func cancelledCapacityCheckDoesNotStartCopying() async throws {
+        let cancel = OSAllocatedUnfairLock(initialState: false)
+        let fixture = try SingleCardReviewFixture(
+            files: [("A.jpg", Date())],
+            destinationCapacity: { path in
+                if !Thread.isMainThread, cancel.withLock({ $0 }) {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                return try DestinationSpaceChecker.fileSystemCapacity(for: path)
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        cancel.withLock { $0 = true }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        let job = try #require(model.jobs.first { $0.id == jobID })
+        #expect(model.importUIPhase == .cancelled)
+        #expect(job.status == .cancelled)
+        #expect(job.fromCLI == true)
+        #expect(job.startedAt == nil)
+        #expect(job.canRetryImport)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path).isEmpty)
+    }
+
+    @Test("An interrupted recording retry preserves the committed copy and totals", arguments: [false, true])
+    func interruptedRecordingRetryFinalizesHistory(replaceOriginal: Bool) async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let lenses = ["VID_20231114_221320_00_001.insv", "VID_20231114_221320_10_001.insv"]
+        let skippedSource = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(
+            files: lenses.map { ($0, date) },
+            observeCopyProgress: { progress in
+                // Interrupt just after a lens commits, before the next file or the final lens check.
+                guard progress.status == "copying", progress.copiedBytes > 0,
+                      progress.currentSourcePath == nil else { return }
+                if let url = skippedSource.withLock({ $0 }) {
+                    do {
+                        try Data("changed".utf8).write(to: url, options: .atomic)
+                    } catch {
+                        Issue.record("Could not replace the original lens: \(error)")
+                    }
+                } else {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        model.saveImportDraftAsDefaults()
+        try await fixture.scan()
+        let first = try #require(model.currentSummary?.jobID)
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        try #require(model.importUIPhase == .cancelled)
+        try #require(model.selectedJobFiles.filter { $0.copyStatus == .copied }.count == 1)
+
+        let source = URL(fileURLWithPath: model.cardPath)
+        model.rescanSource(startingAt: source.path, recoveringJobID: first) { _ in source }
+        try await fixture.waitForWork()
+        let retry = try #require(model.currentSummary?.jobID)
+        try #require(retry != first)
+        try #require(model.previewRows.filter { $0.disposition == .alreadyExists }.count == 1)
+        try #require(model.previewRows.filter(\.willCopy).count == 1)
+        let paths = model.previewRows.compactMap(\.destinationPath)
+        try #require(paths.count == 2 && paths.allSatisfy { $0.hasPrefix(fixture.destination.path + "/") })
+        if replaceOriginal {
+            let existing = try #require(model.previewRows.first { $0.disposition == .alreadyExists })
+            skippedSource.withLock { $0 = URL(fileURLWithPath: existing.sourcePath) }
+        }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        let job = try #require(model.jobs.first { $0.id == retry })
+        if replaceOriginal {
+            #expect(model.importUIPhase == .review)
+            #expect(model.needsRescan(retry))
+            #expect(job.status == .importedWithErrors)
+        } else {
+            #expect(model.importUIPhase == .cancelled)
+            #expect(job.status == .cancelled)
+        }
+        #expect(job.canRetryImport)
+        #expect(job.importedFiles == 1)
+        #expect(model.currentImportCounts.copied == 1)
+        for path in paths {
+            let url = URL(fileURLWithPath: path)
+            #expect(try Data(contentsOf: url) == Data(url.lastPathComponent.utf8))
+        }
+    }
+
     @Test("A manual scan offer expires on unmount even when a replacement has matching identifiers")
     func manualMountOfferExpiresWhenVolumeUnmounts() throws {
         func card() -> MountedVolume {
@@ -121,6 +316,74 @@ struct SingleCardReviewTests {
             let skipped = ImportReceiptTotals(files: receipt.files).skippedBreakdown
             #expect(skipped.alreadyPresent == 1)
             #expect(skipped.leftOutBySelection == 1)
+        }
+    }
+
+    enum SkippedOriginal: CaseIterable {
+        case existingDestination, importHistory, userExcluded
+    }
+
+    @Test("Recheck changed duplicates but ignore user-excluded originals", arguments: SkippedOriginal.allCases)
+    func rechecksSkippedOriginalDuringCopy(_ scenario: SkippedOriginal) async throws {
+        let changed = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(
+            files: [("Match.jpg", Date(timeIntervalSince1970: 1_700_000_000))],
+            observeCopyProgress: { progress in
+                guard progress.currentSourcePath?.hasSuffix("/Keep.jpg") == true else { return }
+                changed.withLock { url in
+                    guard let original = url else { return }
+                    url = nil
+                    do {
+                        try Data("Other.jpg".utf8).write(to: original, options: .atomic)
+                    } catch {
+                        Issue.record("Could not replace the duplicate: \(error)")
+                    }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let match = try #require(model.previewRows.first)
+        let original = URL(fileURLWithPath: match.sourcePath)
+        let copy = URL(fileURLWithPath: try #require(match.destinationPath))
+        try #require(copy.path.hasPrefix(fixture.destination.path + "/"))
+        if scenario == .existingDestination {
+            try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: original, to: copy)
+        } else if scenario == .importHistory {
+            model.importCurrentJob()
+            try await fixture.waitForWork()
+            try #require(model.currentResult?.importedFiles == 1)
+        }
+        let keep = original.deletingLastPathComponent().appendingPathComponent("Keep.jpg")
+        try Data("Keep.jpg".utf8).write(to: keep)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: keep.path)
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        let duplicate = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        switch scenario {
+        case .existingDestination: try #require(duplicate.disposition == .alreadyExists)
+        case .importHistory: try #require(duplicate.disposition == .known(.localLedger))
+        case .userExcluded:
+            try #require(duplicate.willCopy)
+            model.changeImportFileSelection([duplicate.id], change: .exclude)
+            try #require(model.previewRows.first { $0.id == duplicate.id }?.isExcludedByFileSelection == true)
+        }
+        changed.withLock { $0 = original }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(try Data(contentsOf: original) == Data("Other.jpg".utf8))
+        #expect(model.selectedJobFiles.filter { $0.copyStatus == .copied }.map(\.filename) == ["Keep.jpg"])
+        if scenario == .userExcluded {
+            #expect(model.currentResult?.importedFiles == 1)
+            #expect(!FileManager.default.fileExists(atPath: copy.path))
+        } else {
+            #expect(try Data(contentsOf: copy) == Data("Match.jpg".utf8))
+            #expect(model.importUIPhase == .review)
+            #expect(model.needsRescan(jobID))
+            #expect(model.currentResult == nil)
         }
     }
 
@@ -661,6 +924,8 @@ struct SingleCardReviewFixture {
 
     init(
         files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder,
+        destinationCapacity: @escaping DestinationSpaceChecker.CapacityProvider = DestinationSpaceChecker.fileSystemCapacity,
+        makeCopyEngine: @escaping @Sendable (CopySourceDirectory?) -> CopyEngine = { CopyEngine(sourceDirectory: $0) },
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
     ) throws {
         let manager = FileManager.default
@@ -673,7 +938,8 @@ struct SingleCardReviewFixture {
         purchaseManager = PurchaseManager(distribution: .direct, startsStoreTask: false)
         model = AppModel(
             purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false,
-            observeCopyProgress: observeCopyProgress
+            destinationCapacity: destinationCapacity,
+            makeCopyEngine: makeCopyEngine, observeCopyProgress: observeCopyProgress
         )
         do {
             try manager.createDirectory(at: card, withIntermediateDirectories: true)

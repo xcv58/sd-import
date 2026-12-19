@@ -699,3 +699,9 @@
 "Outside the import plan" = "Fuera del plan de importación";
 "Already present" = "Ya presentes";
 "Other skipped files" = "Otros archivos omitidos";
+
+"Command-Line Access" = "Acceso por línea de comandos";
+"Read Only" = "Solo lectura";
+"Full Access" = "Acceso total";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "«Solo lectura» permite a cualquier herramienta local consultar las carpetas seleccionadas, el historial de importación y el estado de compra. «Acceso total» también permite importar, cancelar y expulsar sin volver a pedir confirmación.";
+"Could not apply command-line access. Check the setting before restarting the app." = "No se pudo aplicar el acceso por línea de comandos. Comprueba el ajuste antes de reiniciar la app.";

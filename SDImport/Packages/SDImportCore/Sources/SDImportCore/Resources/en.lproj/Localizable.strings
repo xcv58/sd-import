@@ -699,3 +699,9 @@
 "Outside the import plan" = "Outside the import plan";
 "Already present" = "Already present";
 "Other skipped files" = "Other skipped files";
+
+"Command-Line Access" = "Command-Line Access";
+"Read Only" = "Read Only";
+"Full Access" = "Full Access";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt.";
+"Could not apply command-line access. Check the setting before restarting the app." = "Could not apply command-line access. Check the setting before restarting the app.";

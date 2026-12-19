@@ -172,8 +172,16 @@ private struct HistoryRow: View {
                 .frame(width: 18)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(HistoryJobPresentation.title(for: job))
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(HistoryJobPresentation.title(for: job))
+                        .lineLimit(1)
+                    if job.fromCLI == true {
+                        Text(verbatim: "CLI")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(L10n.tr("Command-Line Access"))
+                    }
+                }
                 if isForgotten {
                     HistoryForgottenBadge(showsIcon: hasFailedFiles)
                 }

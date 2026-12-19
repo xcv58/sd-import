@@ -699,3 +699,9 @@
 "Outside the import plan" = "Nicht im Importplan";
 "Already present" = "Bereits vorhanden";
 "Other skipped files" = "Weitere übersprungene Dateien";
+
+"Command-Line Access" = "Befehlszeilenzugriff";
+"Read Only" = "Nur Lesen";
+"Full Access" = "Vollzugriff";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "Mit „Nur Lesen“ können alle lokalen Tools ausgewählte Ordner, Importverlauf und Kaufstatus prüfen. „Vollzugriff“ erlaubt außerdem das Importieren, Abbrechen und Auswerfen ohne erneute Nachfrage.";
+"Could not apply command-line access. Check the setting before restarting the app." = "Der Befehlszeilenzugriff konnte nicht übernommen werden. Prüfe die Einstellung vor dem Neustart der App.";

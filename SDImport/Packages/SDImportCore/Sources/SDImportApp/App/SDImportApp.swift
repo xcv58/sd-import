@@ -3,7 +3,22 @@ import SDImportCommerce
 import SDImportCore
 import SwiftUI
 
+#if SDIMPORT_MAC_APP_STORE
 @main
+enum SDImportEntry {
+    @MainActor static func main() async {
+        if CommandLine.arguments.dropFirst().first == "--cli" {
+            await CLITransport.run(Array(CommandLine.arguments.dropFirst(2)))
+            return
+        }
+        SDImportApp.main()
+    }
+}
+#endif
+
+#if !SDIMPORT_MAC_APP_STORE
+@main
+#endif
 @MainActor
 struct SDImportApp: App {
     @Environment(\.openWindow) private var openWindow
@@ -19,7 +34,11 @@ struct SDImportApp: App {
 
     init() {
         let purchaseManager = PurchaseManager()
+#if SDIMPORT_MAC_APP_STORE
+        let model = ImportCLI.shared.makeModel(purchaseManager)
+#else
         let model = AppModel(purchaseManager: purchaseManager)
+#endif
         _model = StateObject(wrappedValue: model)
         _purchaseManager = StateObject(wrappedValue: purchaseManager)
         ApplicationLifecycleCoordinator.shared.install(

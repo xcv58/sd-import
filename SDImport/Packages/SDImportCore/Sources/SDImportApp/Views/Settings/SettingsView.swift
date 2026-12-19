@@ -97,6 +97,11 @@ struct SettingsView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 settingsFeedbackCard
 
+#if SDIMPORT_MAC_APP_STORE
+                SettingsGroup(L10n.tr("Command-Line Access")) {
+                    CLISettings()
+                }
+#endif
                 SettingsGroup(L10n.tr("Default Destinations")) {
                     VStack(spacing: 0) {
                         FolderSettingRow(
@@ -623,3 +628,29 @@ private extension RetentionPolicy {
         }
     }
 }
+
+#if SDIMPORT_MAC_APP_STORE
+private struct CLISettings: View {
+    @ObservedObject private var cli = ImportCLI.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker(L10n.tr("Command-Line Access"), selection: Binding(get: { cli.mode }, set: cli.setMode)) {
+                Text(L10n.tr("Off")).tag(ImportCLI.Mode.off)
+                Text(L10n.tr("Read Only")).tag(ImportCLI.Mode.readOnly)
+                Text(L10n.tr("Full Access")).tag(ImportCLI.Mode.full)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            Text(L10n.tr("Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if cli.settingsError {
+                Text(L10n.tr("Could not apply command-line access. Check the setting before restarting the app."))
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+}
+#endif

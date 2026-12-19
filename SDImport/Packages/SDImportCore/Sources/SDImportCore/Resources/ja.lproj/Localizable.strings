@@ -699,3 +699,9 @@
 "Outside the import plan" = "読み込み計画の対象外";
 "Already present" = "すでに存在";
 "Other skipped files" = "その他のスキップされたファイル";
+
+"Command-Line Access" = "コマンドラインアクセス";
+"Read Only" = "読み取り専用";
+"Full Access" = "フルアクセス";
+"Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt." = "「読み取り専用」では、すべてのローカルツールが選択したフォルダ、読み込み履歴、購入状況を確認できます。「フルアクセス」では、追加の確認なしで読み込み、キャンセル、取り出しもできます。";
+"Could not apply command-line access. Check the setting before restarting the app." = "コマンドラインアクセスを適用できませんでした。アプリを再起動する前に設定を確認してください。";
