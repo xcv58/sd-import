@@ -226,6 +226,74 @@ struct SingleCardReviewTests {
         }
     }
 
+    enum SkippedOriginal: CaseIterable {
+        case existingDestination, importHistory, userExcluded
+    }
+
+    @Test("Recheck changed duplicates but ignore user-excluded originals", arguments: SkippedOriginal.allCases)
+    func rechecksSkippedOriginalDuringCopy(_ scenario: SkippedOriginal) async throws {
+        let changed = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let fixture = try SingleCardReviewFixture(
+            files: [("Match.jpg", Date(timeIntervalSince1970: 1_700_000_000))],
+            observeCopyProgress: { progress in
+                guard progress.currentSourcePath?.hasSuffix("/Keep.jpg") == true else { return }
+                changed.withLock { url in
+                    guard let original = url else { return }
+                    url = nil
+                    do {
+                        try Data("Other.jpg".utf8).write(to: original, options: .atomic)
+                    } catch {
+                        Issue.record("Could not replace the duplicate: \(error)")
+                    }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let match = try #require(model.previewRows.first)
+        let original = URL(fileURLWithPath: match.sourcePath)
+        let copy = URL(fileURLWithPath: try #require(match.destinationPath))
+        try #require(copy.path.hasPrefix(fixture.destination.path + "/"))
+        if scenario == .existingDestination {
+            try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: original, to: copy)
+        } else if scenario == .importHistory {
+            model.importCurrentJob()
+            try await fixture.waitForWork()
+            try #require(model.currentResult?.importedFiles == 1)
+        }
+        let keep = original.deletingLastPathComponent().appendingPathComponent("Keep.jpg")
+        try Data("Keep.jpg".utf8).write(to: keep)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: keep.path)
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        let duplicate = try #require(model.previewRows.first { $0.filename == "Match.jpg" })
+        switch scenario {
+        case .existingDestination: try #require(duplicate.disposition == .alreadyExists)
+        case .importHistory: try #require(duplicate.disposition == .known(.localLedger))
+        case .userExcluded:
+            try #require(duplicate.willCopy)
+            model.changeImportFileSelection([duplicate.id], change: .exclude)
+            try #require(model.previewRows.first { $0.id == duplicate.id }?.isExcludedByFileSelection == true)
+        }
+        changed.withLock { $0 = original }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(try Data(contentsOf: original) == Data("Other.jpg".utf8))
+        #expect(model.selectedJobFiles.filter { $0.copyStatus == .copied }.map(\.filename) == ["Keep.jpg"])
+        if scenario == .userExcluded {
+            #expect(model.currentResult?.importedFiles == 1)
+            #expect(!FileManager.default.fileExists(atPath: copy.path))
+        } else {
+            #expect(try Data(contentsOf: copy) == Data("Match.jpg".utf8))
+            #expect(model.importUIPhase == .review)
+            #expect(model.needsRescan(jobID))
+            #expect(model.currentResult == nil)
+        }
+    }
+
     @Test("A verified duplicate that disappears during copy is absent from the receipt")
     func rechecksDestinationMatchDuringCopy() async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)

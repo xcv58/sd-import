@@ -256,7 +256,7 @@ enum CLICommand: String, CaseIterable {
             } else {
                 work = .scan(source)
             }
-            let operation = CLIInspection(work, access: model.cliFolderAccesses)
+            let operation = CLIInspection(work, access: model.cliFolderAccesses(verifying: historyJob?.id))
             inspection = operation
             return CLITransport.json(["accepted": true, "operationID": operation.id.uuidString])
         case .prepare, .retry:

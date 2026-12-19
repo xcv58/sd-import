@@ -2011,8 +2011,13 @@ final class AppModel: ObservableObject {
     }
 
 #if SDIMPORT_MAC_APP_STORE
-    var cliFolderAccesses: [SecurityScopedResourceAccess] {
-        folderAccesses.values.filter(\.isActive)
+    func cliFolderAccesses(verifying jobID: String?) -> [SecurityScopedResourceAccess] {
+        var access = Array(folderAccesses.values)
+        // A retry can finish a recording in a one-time folder outside the saved library.
+        if let jobID, let rescanContext, rescanContext.jobID == jobID {
+            access += rescanContext.access
+        }
+        return access.filter(\.isActive)
     }
 
     var cliWorkspaceAvailable: Bool {
@@ -2032,11 +2037,10 @@ final class AppModel: ObservableObject {
                   let context = prepareRescan(job.id, sourcePath: path, allowsPrompt: false) else { return nil }
             recovery = context
         }
-        // Starting from a receipt bypasses the GUI's Import Another Card action.
-        if currentResult != nil || job != nil {
-            workflowProfileWasManuallyChosenForCurrentJob = false
-            resetImportDraftFromDefaults()
-        }
+        // Settings can change while the source page or an unedited duplicate review is open.
+        // Resolve any retry grants above before releasing one-time destination access.
+        workflowProfileWasManuallyChosenForCurrentJob = false
+        resetImportDraftFromDefaults()
         return startScan(at: path, databaseURL: databaseURL, recovering: recovery)
     }
 

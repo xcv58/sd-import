@@ -75,8 +75,8 @@ files and does not repair them or change History.
 
 To automate a copy, follow the same sequence as the app.
 
-1. Check `permissions`, then run `prepare`. Save the returned `jobID`. Starting
-   from a completed import restores the saved destinations and shoot settings.
+1. Check `permissions`, then run `prepare`. Save the returned `jobID`. Each new
+   preparation uses the latest saved destinations and shoot settings.
 2. Poll `status` about once a second with a deadline. Wait for `busy` to become
    false. Continue only when `phase` is `review` for that job.
 3. Run `review`. Check the job ID, file counts, bytes and `ready`. If nothing
@@ -88,6 +88,7 @@ To automate a copy, follow the same sequence as the app.
    for one start and expires after five minutes. A changed draft, a different
    preview, changing access or quitting the app invalidates approval. If a
    reviewed source file changes, the app stops the import and requires a rescan.
+   The app rechecks skipped duplicates before reporting success.
 6. Poll `status` until idle. Check the job ID, phase, and failed count. Use
    `status <jobID>` to check the saved result. Cancellation preserves completed
    copies and their counts. While History loads, `history`, `status <jobID>`,

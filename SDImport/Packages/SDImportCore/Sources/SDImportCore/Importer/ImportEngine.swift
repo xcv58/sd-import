@@ -879,6 +879,18 @@ public struct ImportEngine {
         if reviewedExistingCopies != nil || reviewedDestinations != nil {
             try verifyReviewedDestinationSkips()
         }
+        // Single-source imports have no Scan Both destination approval. Recheck the originals
+        // behind their skips, including duplicates discovered while the import was running.
+        if reviewedDestinations == nil, let reviewedSourceFiles {
+            for file in allFilesAtStart {
+                let reviewedSkip = file.decision == .known && file.copyStatus == .skipped
+                    && file.error.flatMap(ImportPlanExclusion.init(rawValue:)) == nil
+                guard reviewedSkip || completedStatusBySourcePath[file.sourcePath] == .skipped else { continue }
+                guard reviewedSourceFiles[file.sourcePath]?.matches(path: file.sourcePath) == true else {
+                    try stopForPlanChange(.reviewedSourceChanged)
+                }
+            }
+        }
         if reviewedDestinations != nil, failedFiles == 0 {
             do {
                 try verifyReviewedHistorySkips(files: allFilesAtStart, sourcePath: job.mountPath)

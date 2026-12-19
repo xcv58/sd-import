@@ -220,18 +220,48 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertEqual(retry["error"] as? String, "use_app")
     }
 
-    func testNextPrepareRestoresDefaultsAfterAOneTimeDestination() async throws {
+    private func unlockedStore() async throws -> SKTestSession {
         let session = try await localStore()
-        defer { session.clearTransactions() }
         let manager = try XCTUnwrap(cli.purchases)
         manager.startObservingTransactions()
         await manager.refreshStoreState()
         for _ in 0..<100 where manager.isPerformingStoreOperation {
             try await Task.sleep(for: .milliseconds(50))
         }
-        await manager.purchase()
+        if !manager.hasLifetimeUnlock { await manager.purchase() }
         XCTAssertTrue(manager.canStartImport)
+        return session
+    }
 
+    func testPrepareUsesLatestSavedPhotoFolderEvenWhenVideosStillUseOldFolder() async throws {
+        let session = try await unlockedStore()
+        defer { session.clearTransactions() }
+        let (model, card, shared) = try selectFolders()
+        let photos = shared.deletingLastPathComponent().appendingPathComponent("Photos")
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: false)
+        let bytes = Data("updated settings".utf8)
+        try bytes.write(to: card.appendingPathComponent("updated.jpg"))
+        // Match the Settings picker while the source page is open.
+        XCTAssertTrue(model.retainSelectedFolderAccess(.photos, url: photos, persistBookmark: true))
+        model.importDefaults.photosPath = photos.path
+        model.defaultDestinationPathDidChange()
+        await model.validateAndSaveDestinationSettings()
+
+        let job = try await prepare()
+        let review = try await reply("review")
+        let started = try await reply("import", XCTUnwrap(review["planID"] as? String))
+        XCTAssertEqual(started["jobID"] as? String, job)
+        let finished = try await idle()
+        XCTAssertEqual(finished["phase"] as? String, "completed")
+        let path = try XCTUnwrap(model.selectedJobFiles.first?.finalDestinationPath)
+        XCTAssertTrue(path.hasPrefix(photos.path + "/"))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), bytes)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: shared.path).isEmpty)
+    }
+
+    func testNextPrepareRestoresDefaultsAfterAOneTimeDestination() async throws {
+        let session = try await unlockedStore()
+        defer { session.clearTransactions() }
         let (model, card, library) = try selectFolders()
         try Data("first".utf8).write(to: card.appendingPathComponent("first.jpg"))
         _ = try await prepare()
@@ -307,20 +337,29 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertNil(model.importAttempt)
     }
 
-    func testVerificationUsesCopiedFilesOfAnIncompleteRecording() async throws {
+    func testVerificationFollowsPartialRecordingIntoOneTimeRetryFolder() async throws {
+        let session = try await unlockedStore()
+        defer { session.clearTransactions() }
         let (model, card, library) = try selectFolders()
         for lens in ["00", "10"] {
             let name = "VID_20181001_210458_\(lens)_007.insv"
             try Data(name.utf8).write(to: card.appendingPathComponent(name))
         }
         let id = try await prepare()
+        let temporary = library.deletingLastPathComponent().appendingPathComponent("OneTime")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+        let bookmark = try temporary.bookmarkData(options: .withSecurityScope)
+        var stale = false
+        let selected = try URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale)
+        XCTAssertTrue(model.retainSelectedFolderAccess(.videos, url: selected, persistBookmark: false))
+        model.selectVideosPath(temporary.path)
         // Seed a partial import in the host's isolated test database.
         let db = try XCTUnwrap(ImportCLI.testDirectory).appendingPathComponent("state.sqlite")
         let repository = try JobRepository(pool: DatabasePoolFactory(databaseURL: db).makeMigratedPool())
         let files = try repository.fetchJobFiles(jobID: id)
         XCTAssertEqual(files.count, 2)
         let first = try XCTUnwrap(files.first)
-        let copy = library.appendingPathComponent(first.filename)
+        let copy = temporary.appendingPathComponent(first.filename)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: first.sourcePath), to: copy)
         try repository.updateFileCopyStatus(id: XCTUnwrap(first.id), status: .copied, finalDestinationPath: copy.path)
         try repository.updateFileCopyStatus(id: XCTUnwrap(files.last?.id), status: .failed)
@@ -328,12 +367,32 @@ final class CLIIntegrationTests: XCTestCase {
         let job = try XCTUnwrap(repository.fetchJob(id: id))
         XCTAssertEqual(job.importedFiles, 0)
         XCTAssertEqual(job.failedFiles, 1)
+        model.selectSourcePath(card.path)
         model.jobs.insert(job, at: 0)
 
         let verification = try await reply("verify", id)
         XCTAssertEqual(verification["accepted"] as? Bool, true)
         let result = try await idle()["inspection"] as? [String: Any]
         XCTAssertEqual((result?["counts"] as? [String: Int])?["verified"], 1)
+
+        let retry = try await reply("retry", id)
+        let next = try XCTUnwrap(retry["jobID"] as? String)
+        _ = try await idle()
+        XCTAssertEqual(model.videosPath, library.path)
+        let review = try await reply("review")
+        let started = try await reply("import", XCTUnwrap(review["planID"] as? String))
+        XCTAssertEqual(started["jobID"] as? String, next)
+        let finished = try await idle()
+        XCTAssertEqual(finished["phase"] as? String, "completed")
+        let lens = try XCTUnwrap(model.selectedJobFiles.first { $0.copyStatus == .copied })
+        let path = try XCTUnwrap(lens.finalDestinationPath)
+        XCTAssertTrue(path.hasPrefix(temporary.path + "/"))
+        XCTAssertTrue(FileManager.default.contentsEqual(atPath: lens.sourcePath, andPath: path))
+        let verifyRetry = try await reply("verify", next)
+        XCTAssertEqual(verifyRetry["accepted"] as? Bool, true)
+        let inspection = try await idle()["inspection"] as? [String: Any]
+        XCTAssertEqual((inspection?["counts"] as? [String: Int])?["verified"], 1)
+        XCTAssertFalse(model.cliFolderAccesses(verifying: "unrelated").contains { $0.url.path == temporary.path })
     }
 
     func testDuplicateVideoReviewCanRefreshUnlessEdited() async throws {
