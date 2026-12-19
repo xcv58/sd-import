@@ -2055,6 +2055,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func canRestartCancelledPreparation(jobID: String?) -> Bool {
+        guard let jobID, currentSummary?.jobID == jobID,
+              singleScanReview?.draft == currentImportDraft, rescanContext == nil,
+              let job = jobs.first(where: { $0.id == jobID }) else { return false }
+        return job.fromCLI == true && job.status == .cancelled && job.startedAt == nil
+    }
+
     func cliCopyRecords(for jobID: String) throws -> (@Sendable () throws -> [JobFileRecord])? {
         guard let jobRepository, try jobRepository.hasCopiedFiles(jobID: jobID) else { return nil }
         return { try jobRepository.fetchJobFiles(jobID: jobID).filter { $0.copyStatus == .copied } }
@@ -3186,6 +3193,7 @@ final class AppModel: ObservableObject {
         let reviewedSourcePath = currentSummary?.mountPath
         let destinationCapacity = self.destinationCapacity
         let observeCopyProgress = self.observeCopyProgress
+        let cliJobRepository = fromCLI ? jobRepository : nil
         let retainedAccess = (
             Array(folderAccesses.values) + (isScanBothImport ? scanBothDestinationAccess : [])
                 + [scanBothSourceAccess].compactMap { $0 } + (rescanContext?.access ?? [])
@@ -3407,6 +3415,13 @@ final class AppModel: ObservableObject {
                     self.finishImportAttempt(attemptID, event: .cancelled)
                 }
             } catch let error as SDImportError where error == .cancelled || error == .sourceVolumeUnavailable {
+                if error == .cancelled, let cliJobRepository {
+                    do {
+                        try cliJobRepository.recordCancelledCLIPreparation(jobID: jobID)
+                    } catch {
+                        importLogger.error("Could not save CLI cancellation jobID=\(jobID, privacy: .private)")
+                    }
+                }
                 let snapshot = try? Self.historySnapshot(databaseURL: databaseURL, jobID: jobID)
                 await MainActor.run {
                     guard self.importAttempt?.accepts(attemptID) == true else { return }

@@ -91,7 +91,9 @@ To automate a copy, follow the same sequence as the app.
    The app rechecks skipped duplicates before reporting success.
 6. Poll `status` until idle. Check the job ID, phase, and failed count. Use
    `status <jobID>` to check the saved result. Cancellation preserves completed
-   copies and their counts. While History loads, `history`, `status <jobID>`,
+   copies and their counts. If you cancel a fresh CLI import during preparation,
+   before copying begins, you can run `prepare` again. Use `retry` to resume
+   an interrupted recording. While History loads, `history`, `status <jobID>`,
    `verify` and `retry` return `loading`. CLI imports carry a **CLI**
    label in History. Verify the copies before optionally requesting ejection.
 

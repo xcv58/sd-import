@@ -268,6 +268,8 @@ enum CLICommand: String, CaseIterable {
                 // A duplicate-only CLI review can be refreshed after new media arrives.
                 guard retry == nil, model.currentSummary?.jobID == accepted?.jobID,
                       model.canRefreshDuplicateReview else { return fail("use_app") }
+            case .cancelled where retry == nil && model.canRestartCancelledPreparation(jobID: accepted?.jobID):
+                break
             case .failed, .cancelled, .completed:
                 guard model.currentSummary == nil || model.currentSummary?.jobID == retry?.id
                     || model.currentResult?.failedFiles == 0 else { return fail("use_app") }

@@ -877,7 +877,12 @@ public struct ImportEngine {
         }
 
         if reviewedExistingCopies != nil || reviewedDestinations != nil {
-            try verifyReviewedDestinationSkips()
+            do {
+                try verifyReviewedDestinationSkips()
+            } catch SDImportError.cancelled {
+                // Copies are already committed. Finalize totals without resetting any file.
+                try cancelImport()
+            }
         }
         // Single-source imports have no Scan Both destination approval. Recheck the originals
         // behind their skips, including duplicates discovered while the import was running.

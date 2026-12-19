@@ -295,6 +295,40 @@ final class CLIIntegrationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: second)), Data("second".utf8))
     }
 
+    func testCancellingAcceptedImportBeforeCopyAllowsFreshPreparation() async throws {
+        let session = try await unlockedStore()
+        defer { session.clearTransactions() }
+        let (model, card, library) = try selectFolders()
+        try Data("cancel".utf8).write(to: card.appendingPathComponent("cancel.jpg"))
+        let job = try await prepare()
+        let review = try await reply("review")
+        let token = try XCTUnwrap(review["planID"] as? String)
+        // Keep the main actor until cancellation so the worker cannot start copying.
+        let start = try XCTUnwrap(JSONSerialization.jsonObject(with: cli.handle(["import", token])) as? [String: Any])
+        let operation = try XCTUnwrap(start["operationID"] as? String)
+        let cancelled = try XCTUnwrap(JSONSerialization.jsonObject(with: cli.handle(["cancel", operation])) as? [String: Any])
+        XCTAssertEqual(cancelled["accepted"] as? Bool, true)
+        let status = try await idle()
+        XCTAssertEqual(status["phase"] as? String, "cancelled")
+        XCTAssertEqual(status["copied"] as? Int, 0)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: library.path).isEmpty)
+        let saved = try await reply("status", job)
+        XCTAssertEqual(saved["status"] as? String, "cancelled")
+        XCTAssertEqual(saved["fromCLI"] as? Bool, true)
+        XCTAssertEqual(saved["canRetry"] as? Bool, true)
+        XCTAssertFalse(model.canRestartCancelledPreparation(jobID: "unrelated"))
+        let originalName = model.location
+        model.location = "Edited"
+        let blocked = try await reply("prepare")
+        XCTAssertEqual(blocked["error"] as? String, "use_app")
+        model.location = originalName
+        let next = try await prepare()
+        XCTAssertNotEqual(next, job)
+        XCTAssertEqual(model.previewTotals.copyFiles, 1)
+        let stale = try await reply("import", token)
+        XCTAssertEqual(stale["error"] as? String, "plan_stale")
+    }
+
     func testListenerContentionDoesNotPersistFullAccess() {
         defer { cli.setMode(.off) }
         cli.setMode(.readOnly)

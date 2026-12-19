@@ -274,6 +274,25 @@ public struct JobRepository: Sendable {
         try fetchJobFiles(jobID: jobID).filter(\.isPendingImport)
     }
 
+    /// An accepted CLI import may be cancelled before the engine enters its copy loop.
+    /// Leave started jobs and any concurrent recovery to their existing finalizers.
+    public func recordCancelledCLIPreparation(jobID: String) throws {
+        _ = try withImportLock(jobID: jobID) {
+            try pool.write { db in
+                try db.execute(
+                    sql: """
+                    UPDATE jobs SET status = ?, completed_at = ?, from_cli = 1
+                    WHERE job_id = ? AND status = ? AND started_at IS NULL
+                    """,
+                    arguments: [
+                        ImportJobStatus.cancelled.databaseValue, DateCoding.string(from: Date()),
+                        jobID, ImportJobStatus.scanned.databaseValue
+                    ]
+                )
+            }
+        }
+    }
+
     public func updateJobStatus(
         id: String,
         status: ImportJobStatus,

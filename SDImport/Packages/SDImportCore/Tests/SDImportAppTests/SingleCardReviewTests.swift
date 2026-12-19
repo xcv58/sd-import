@@ -110,6 +110,53 @@ struct SingleCardReviewTests {
         #expect(model.currentImportCounts.copied == 0)
     }
 
+    @Test("Cancelling a recording retry during the final lens check preserves the committed copy and totals")
+    func cancelledRecordingRetryFinalizesHistory() async throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let lenses = ["VID_20231114_221320_00_001.insv", "VID_20231114_221320_10_001.insv"]
+        let fixture = try SingleCardReviewFixture(
+            files: lenses.map { ($0, date) },
+            observeCopyProgress: { progress in
+                // On the first attempt this leaves one lens. On retry it cancels just
+                // after the other lens commits, before rechecking the existing lens.
+                if progress.status == "copying", progress.copiedBytes > 0, progress.currentSourcePath == nil {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        model.saveImportDraftAsDefaults()
+        try await fixture.scan()
+        let first = try #require(model.currentSummary?.jobID)
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        try #require(model.importUIPhase == .cancelled)
+        try #require(model.selectedJobFiles.filter { $0.copyStatus == .copied }.count == 1)
+
+        let source = URL(fileURLWithPath: model.cardPath)
+        model.rescanSource(startingAt: source.path, recoveringJobID: first) { _ in source }
+        try await fixture.waitForWork()
+        let retry = try #require(model.currentSummary?.jobID)
+        try #require(retry != first)
+        try #require(model.previewRows.filter { $0.disposition == .alreadyExists }.count == 1)
+        try #require(model.previewRows.filter(\.willCopy).count == 1)
+        let paths = model.previewRows.compactMap(\.destinationPath)
+        try #require(paths.count == 2 && paths.allSatisfy { $0.hasPrefix(fixture.destination.path + "/") })
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        #expect(model.importUIPhase == .cancelled)
+        let job = try #require(model.jobs.first { $0.id == retry })
+        #expect(job.status == .cancelled)
+        #expect(job.canRetryImport)
+        #expect(job.importedFiles == 1)
+        #expect(model.currentImportCounts.copied == 1)
+        for path in paths {
+            let url = URL(fileURLWithPath: path)
+            #expect(try Data(contentsOf: url) == Data(url.lastPathComponent.utf8))
+        }
+    }
+
     @Test("A manual scan offer expires on unmount even when a replacement has matching identifiers")
     func manualMountOfferExpiresWhenVolumeUnmounts() throws {
         func card() -> MountedVolume {
