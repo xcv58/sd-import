@@ -358,6 +358,12 @@ public struct ImportEngine {
                           Insta360RescanRecovery.matchesSource(file, at: candidate, using: copyEngine)
                     else {
                         if shouldCancel() { throw SDImportError.cancelled }
+                        // A changed original also fails the lens comparison. Preserve any
+                        // committed sibling and require a rescan instead of changing folders.
+                        if let reviewedSourceFiles,
+                           reviewedSourceFiles[file.sourcePath]?.matches(path: file.sourcePath) != true {
+                            try stopForPlanChange(.reviewedSourceChanged)
+                        }
                         throw SDImportError.insta360RescanCopyChanged
                     }
                     continue
@@ -458,6 +464,11 @@ public struct ImportEngine {
         }
 
         let spaceCheck = try destinationSpaceChecker.check(files: filesNeedingDestinationSpace)
+        // Single-source preparation can take time on a large card. Leave the start
+        // time empty if cancellation arrived before the first copy could begin.
+        if reviewedDestinations == nil, reviewedSourceFiles != nil, shouldCancel() {
+            throw SDImportError.cancelled
+        }
         if let failure = spaceCheck.failures.first {
             throw SDImportError.insufficientDestinationSpace(
                 path: failure.displayPath,

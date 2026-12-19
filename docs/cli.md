@@ -91,7 +91,9 @@ To automate a copy, follow the same sequence as the app.
    for one start and expires after five minutes. A changed draft, a different
    preview, changing access or quitting the app invalidates approval. If a
    reviewed source file changes, the app stops the import and requires a rescan.
-   The app rechecks skipped duplicates before reporting success.
+   The app rechecks skipped originals before reporting success. If an
+   original lens changes during a retry, History keeps the completed copies
+   and the app requires a rescan.
 6. Poll `status` until idle. Check the job ID, phase, and failed count. Use
    `status <jobID>` to check the saved result. Cancellation preserves completed
    copies and their counts. If you cancel a fresh CLI import during preparation,

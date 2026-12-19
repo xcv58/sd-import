@@ -110,16 +110,52 @@ struct SingleCardReviewTests {
         #expect(model.currentImportCounts.copied == 0)
     }
 
-    @Test("Cancelling a recording retry during the final lens check preserves the committed copy and totals")
-    func cancelledRecordingRetryFinalizesHistory() async throws {
+    @Test("Cancelling during the final capacity check keeps a fresh CLI job unstarted")
+    func cancelledCapacityCheckDoesNotStartCopying() async throws {
+        let cancel = OSAllocatedUnfairLock(initialState: false)
+        let fixture = try SingleCardReviewFixture(
+            files: [("A.jpg", Date())],
+            destinationCapacity: { path in
+                if !Thread.isMainThread, cancel.withLock({ $0 }) {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                return try DestinationSpaceChecker.fileSystemCapacity(for: path)
+            }
+        )
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        try await fixture.scan()
+        let jobID = try #require(model.currentSummary?.jobID)
+        cancel.withLock { $0 = true }
+        model.importCurrentJob(fromCLI: true)
+        try await fixture.waitForWork()
+        let job = try #require(model.jobs.first { $0.id == jobID })
+        #expect(model.importUIPhase == .cancelled)
+        #expect(job.status == .cancelled)
+        #expect(job.fromCLI == true)
+        #expect(job.startedAt == nil)
+        #expect(job.canRetryImport)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path).isEmpty)
+    }
+
+    @Test("An interrupted recording retry preserves the committed copy and totals", arguments: [false, true])
+    func interruptedRecordingRetryFinalizesHistory(replaceOriginal: Bool) async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         let lenses = ["VID_20231114_221320_00_001.insv", "VID_20231114_221320_10_001.insv"]
+        let skippedSource = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
         let fixture = try SingleCardReviewFixture(
             files: lenses.map { ($0, date) },
             observeCopyProgress: { progress in
-                // On the first attempt this leaves one lens. On retry it cancels just
-                // after the other lens commits, before rechecking the existing lens.
-                if progress.status == "copying", progress.copiedBytes > 0, progress.currentSourcePath == nil {
+                // Interrupt just after a lens commits, before the next file or the final lens check.
+                guard progress.status == "copying", progress.copiedBytes > 0,
+                      progress.currentSourcePath == nil else { return }
+                if let url = skippedSource.withLock({ $0 }) {
+                    do {
+                        try Data("changed".utf8).write(to: url, options: .atomic)
+                    } catch {
+                        Issue.record("Could not replace the original lens: \(error)")
+                    }
+                } else {
                     withUnsafeCurrentTask { $0?.cancel() }
                 }
             }
@@ -143,11 +179,21 @@ struct SingleCardReviewTests {
         try #require(model.previewRows.filter(\.willCopy).count == 1)
         let paths = model.previewRows.compactMap(\.destinationPath)
         try #require(paths.count == 2 && paths.allSatisfy { $0.hasPrefix(fixture.destination.path + "/") })
+        if replaceOriginal {
+            let existing = try #require(model.previewRows.first { $0.disposition == .alreadyExists })
+            skippedSource.withLock { $0 = URL(fileURLWithPath: existing.sourcePath) }
+        }
         model.importCurrentJob(fromCLI: true)
         try await fixture.waitForWork()
-        #expect(model.importUIPhase == .cancelled)
         let job = try #require(model.jobs.first { $0.id == retry })
-        #expect(job.status == .cancelled)
+        if replaceOriginal {
+            #expect(model.importUIPhase == .review)
+            #expect(model.needsRescan(retry))
+            #expect(job.status == .importedWithErrors)
+        } else {
+            #expect(model.importUIPhase == .cancelled)
+            #expect(job.status == .cancelled)
+        }
         #expect(job.canRetryImport)
         #expect(job.importedFiles == 1)
         #expect(model.currentImportCounts.copied == 1)
@@ -878,6 +924,7 @@ struct SingleCardReviewFixture {
 
     init(
         files: [(name: String, date: Date)], folderGrouping: ImportFolderGrouping = .oneShootFolder,
+        destinationCapacity: @escaping DestinationSpaceChecker.CapacityProvider = DestinationSpaceChecker.fileSystemCapacity,
         makeCopyEngine: @escaping @Sendable (CopySourceDirectory?) -> CopyEngine = { CopyEngine(sourceDirectory: $0) },
         observeCopyProgress: (@Sendable (ImportProgress) -> Void)? = nil
     ) throws {
@@ -891,6 +938,7 @@ struct SingleCardReviewFixture {
         purchaseManager = PurchaseManager(distribution: .direct, startsStoreTask: false)
         model = AppModel(
             purchaseManager: purchaseManager, defaults: defaults, startsBootstrap: false,
+            destinationCapacity: destinationCapacity,
             makeCopyEngine: makeCopyEngine, observeCopyProgress: observeCopyProgress
         )
         do {
