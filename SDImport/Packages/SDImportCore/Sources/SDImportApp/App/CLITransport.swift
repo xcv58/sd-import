@@ -7,6 +7,9 @@ import Security
 /// One request per connection. The command-line process never boots AppModel,
 /// opens a database, resolves a media bookmark, or starts StoreKit.
 enum CLITransport {
+    private static let requestLimit = 1024
+    private static let requestTerminator: UInt8 = 0x0A
+
     enum Failure: String, Error {
         case unavailable, timeout
         case hostMismatch = "host_mismatch"
@@ -75,10 +78,18 @@ enum CLITransport {
         return (data, error == "invalid_request" ? 2 : 1)
     }
 
+    static func encodeRequest(_ arguments: [String]) throws -> Data {
+        var request = try JSONEncoder().encode(arguments)
+        guard request.count <= requestLimit else { throw Failure.invalidRequest }
+        // Compact JSON escapes embedded newlines. A final LF is also valid
+        // trailing whitespace for older hosts that read through EOF.
+        request.append(requestTerminator)
+        return request
+    }
+
     @MainActor static func send(_ arguments: [String]) async throws -> Data {
         guard ImportCLI.savedMode != .off else { return json(["error": "disabled"]) }
-        let request = try JSONEncoder().encode(arguments)
-        guard request.count <= 1024 else { throw Failure.invalidRequest }
+        let request = try encodeRequest(arguments)
         do {
             return try await Task.detached { try exchange(request) }.value
         } catch Failure.unavailable {
@@ -164,7 +175,7 @@ enum CLITransport {
                     do {
                         guard fcntl(fd, F_SETFL, 0) == 0 else { throw Failure.transportError }
                         try authenticate(fd, timeout: 3)
-                        let data = try readMessage(fd, limit: 1024, timeout: 3)
+                        let data = try readMessage(fd, limit: requestLimit, timeout: 3, terminator: requestTerminator)
                         let arguments = try JSONDecoder().decode([String].self, from: data)
                         Task.detached(priority: .userInitiated) {
                             defer { close(fd); slots.signal() }
@@ -182,7 +193,7 @@ enum CLITransport {
         }
     }
 
-    private static func exchange(_ request: Data) throws -> Data {
+    static func withConnection<T>(_ body: (Int32) throws -> T) throws -> T {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.transportError }
         defer { close(fd) }
@@ -193,9 +204,17 @@ enum CLITransport {
         }
         // Only a failed connect allows retry. Never replay a sent mutation.
         try authenticate(fd, timeout: 30)
-        try writeMessage(request, to: fd)
-        shutdown(fd, SHUT_WR)
-        return try readMessage(fd, limit: 65536, timeout: 30)
+        return try body(fd)
+    }
+
+    private static func exchange(_ request: Data) throws -> Data {
+        try withConnection { fd in
+            try writeMessage(request, to: fd)
+            // Older hosts still need EOF. A newer host may have already
+            // replied and closed, so always check for its response.
+            shutdown(fd, SHUT_WR)
+            return try readMessage(fd, limit: 65536, timeout: 30)
+        }
     }
 
     private static func authenticate(_ fd: Int32, timeout: Int) throws {
@@ -225,18 +244,26 @@ enum CLITransport {
               SecCodeCheckValidity(peer, [], requirement) == errSecSuccess else { throw Failure.untrustedPeer }
     }
 
-    private static func readMessage(_ fd: Int32, limit: Int, timeout: Int) throws -> Data {
+    private static func readMessage(_ fd: Int32, limit: Int, timeout: Int, terminator: UInt8? = nil) throws -> Data {
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
             guard ContinuousClock.now < deadline else { throw Failure.timeout }
             let count = read(fd, &buffer, buffer.count)
-            if count == 0 { break }
+            if count == 0 { break } // Replies and requests from older clients.
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { throw errno == EAGAIN ? Failure.timeout : Failure.transportError }
+            let chunk = buffer.prefix(count)
+            if let terminator, let end = chunk.firstIndex(of: terminator) {
+                // One request per connection. Reject trailing bytes in this
+                // read and dispatch without waiting for the client's EOF.
+                guard end == count - 1, data.count + end <= limit else { throw Failure.invalidRequest }
+                data.append(contentsOf: chunk.prefix(end))
+                break
+            }
             guard data.count + count <= limit else { throw Failure.invalidRequest }
-            data.append(contentsOf: buffer.prefix(count))
+            data.append(contentsOf: chunk)
         }
         guard !data.isEmpty else { throw Failure.transportError }
         return data

@@ -1,4 +1,5 @@
 #if DEBUG
+import Darwin
 import SDImportCore
 import StoreKit
 import StoreKitTest
@@ -25,6 +26,71 @@ final class CLIIntegrationTests: XCTestCase {
     private func reply(_ arguments: String...) async throws -> [String: Any] {
         let data = try await CLITransport.send(arguments)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    // Use the real signed listener, but keep the client's write side open until
+    // the host replies. Waiting for EOF here used to drop a complete request.
+    private func sendChunks(_ chunks: [Data], sendEOF: Bool = false) async throws -> Data {
+        try await Task.detached {
+            try CLITransport.withConnection { fd in
+                let connection = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+                for chunk in chunks { try connection.write(contentsOf: chunk) }
+                if sendEOF { shutdown(fd, SHUT_WR) }
+                return try connection.readToEnd() ?? Data()
+            }
+        }.value
+    }
+
+    func testStatusAndPrepareCompleteWithoutClientEOF() async throws {
+        let (_, card, _) = try selectFolders()
+        try Data("fixture".utf8).write(to: card.appendingPathComponent("frame.jpg"))
+        let status = try await sendChunks([CLITransport.encodeRequest(["status"])])
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: status) as? [String: Any])
+        XCTAssertEqual(state["busy"] as? Bool, false)
+
+        let request = try CLITransport.encodeRequest(["prepare"])
+        let response = try await sendChunks([request.prefix(5), request.dropFirst(5).dropLast(), request.suffix(1)])
+        let accepted = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        let job = try XCTUnwrap(accepted["jobID"] as? String)
+        let ready = try await idle()
+        XCTAssertEqual(ready["jobID"] as? String, job)
+        XCTAssertEqual(ready["phase"] as? String, "review")
+    }
+
+    func testRequestFramingWorksWithOlderClientsAndHosts() async throws {
+        let previous = cli.mode
+        defer { cli.setMode(previous) }
+        cli.setMode(.readOnly)
+
+        // The old host decodes the entire stream, including the terminator.
+        let legacy = try JSONEncoder().encode(["status"])
+        let framed = try CLITransport.encodeRequest(["status"])
+        XCTAssertEqual(framed, legacy + Data([10]))
+        XCTAssertEqual(try JSONDecoder().decode([String].self, from: framed), ["status"])
+
+        // An old client only sends EOF and expects one compact reply.
+        let response = try await sendChunks([legacy], sendEOF: true)
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        XCTAssertNotNil(state["phase"])
+        XCTAssertFalse(response.contains(10))
+    }
+
+    func testFramedRequestLimitsAndMalformedInput() async throws {
+        let previous = cli.mode
+        defer { cli.setMode(previous) }
+        cli.setMode(.readOnly)
+        let status = try JSONEncoder().encode(["status"])
+        let atLimit = status + Data(repeating: 0x20, count: 1024 - status.count)
+        let response = try await sendChunks([atLimit + Data([10])])
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        XCTAssertNotNil(state["phase"])
+        XCTAssertThrowsError(try CLITransport.encodeRequest([String(repeating: "x", count: 1024)]))
+
+        for invalid in [Data([10]), status.dropLast() + Data([10]), atLimit + Data([0x20, 10]),
+                        status + Data([10]) + status + Data([10])] {
+            let reply = try await sendChunks([invalid])
+            XCTAssertTrue(reply.isEmpty)
+        }
     }
 
     func testUngrantedSourceIsRejectedEvenWhenReadable() async throws {
