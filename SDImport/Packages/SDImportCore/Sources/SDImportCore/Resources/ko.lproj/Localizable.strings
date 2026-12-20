@@ -700,6 +700,8 @@
 "Already present" = "이미 있음";
 "Other skipped files" = "건너뛴 기타 파일";
 
+"Copy CLI Command" = "CLI 명령 복사";
+"Command-Line Guide" = "명령줄 사용 설명서";
 "Command-Line Access" = "명령줄 접근";
 "Read Only" = "읽기 전용";
 "Full Access" = "전체 접근";

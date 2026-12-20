@@ -97,11 +97,6 @@ struct SettingsView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 settingsFeedbackCard
 
-#if SDIMPORT_MAC_APP_STORE
-                SettingsGroup(L10n.tr("Command-Line Access")) {
-                    CLISettings()
-                }
-#endif
                 SettingsGroup(L10n.tr("Default Destinations")) {
                     VStack(spacing: 0) {
                         FolderSettingRow(
@@ -272,6 +267,11 @@ struct SettingsView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 settingsFeedbackCard
 
+#if SDIMPORT_MAC_APP_STORE
+                SettingsGroup(L10n.tr("Command-Line Access")) {
+                    CLISettings()
+                }
+#endif
                 SettingsGroup(L10n.tr("History")) {
                     VStack(alignment: .leading, spacing: 12) {
                         Picker(L10n.tr("Keep import history"), selection: $model.historyRetention) {
@@ -632,6 +632,7 @@ private extension RetentionPolicy {
 #if SDIMPORT_MAC_APP_STORE
 private struct CLISettings: View {
     @ObservedObject private var cli = ImportCLI.shared
+    @State private var didCopy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -642,6 +643,7 @@ private struct CLISettings: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            .accessibilityLabel(L10n.tr("Command-Line Access"))
             Text(L10n.tr("Read Only lets any local tool inspect selected folders, import history and purchase status. Full Access also allows imports, cancellation and ejection without another prompt."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -649,6 +651,25 @@ private struct CLISettings: View {
             if cli.settingsError {
                 Text(L10n.tr("Could not apply command-line access. Check the setting before restarting the app."))
                     .foregroundStyle(.red)
+            }
+            HStack(spacing: 12) {
+                if let executable = Bundle.main.executableURL {
+                    let command = CLITransport.helpCommand(executableURL: executable)
+                    Button {
+                        let clipboard = NSPasteboard.general
+                        clipboard.clearContents()
+                        didCopy = clipboard.setString(command, forType: .string)
+                    } label: {
+                        Label(L10n.tr("Copy CLI Command"), systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                    }
+                    .help(Text(command))
+                    .task(id: didCopy) {
+                        guard didCopy else { return }
+                        try? await Task.sleep(for: .seconds(2))
+                        didCopy = false
+                    }
+                }
+                Link(L10n.tr("Command-Line Guide"), destination: AppSupport.commandLineGuideURL())
             }
         }
     }

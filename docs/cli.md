@@ -8,8 +8,10 @@ desktop session.
 ## Set up
 
 1. Open SD Card Import, finish setup, and choose your source and destinations.
-2. In **Settings → General → Command-Line Access**, start with **Read Only**.
-3. Run these commands in Terminal. Adjust the app location if needed.
+2. Open **Settings → Advanced → Command-Line Access**. Choose **Copy CLI Command**
+   and paste it into Terminal to see help. This works even with access off.
+3. Choose **Read Only** to try the queries below. The shell function is a
+   shortcut for repeated use. Adjust the path to match the copied command.
 
 ```sh
 sdimport() {
@@ -32,6 +34,25 @@ app**. There is no per-agent approval. **Full Access** allows copying to
 approved destinations, cancellation and safe ejection without another
 confirmation. Return to Off to block further commands. An accepted import can
 continue in the app, where you can monitor or cancel it.
+
+## JSON output
+
+Terminal displays indented JSON. Pipes and redirected files receive one line
+of compact JSON. Use either `--pretty` or `--compact` before the command or
+after its arguments to override this behavior.
+
+```sh
+sdimport history --pretty > history.json
+sdimport status --compact
+sdimport status | jq .
+```
+
+The last example uses the optional external tool `jq`. Formatting changes
+only whitespace. The JSON fields and exit codes stay the same.
+
+TestFlight 1.4 (60) has the access setting under **General**. On that build,
+use the shell function above without formatting flags and pipe to `jq .`
+for indentation.
 
 ## Read Only
 
