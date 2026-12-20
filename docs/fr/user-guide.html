@@ -22,6 +22,10 @@
     <link rel="canonical" href="https://sd.jenny.media/fr/user-guide.html">
     <link rel="stylesheet" href="../assets/site-20260512.css?v=20260530c">
     <link rel="stylesheet" href="../assets/redesign-20260906.css">
+    <style>
+        #command-line code { display: inline-block; max-width: 100%; }
+        #command-line .section-header p + p { margin-top: 1em; }
+    </style>
 <link rel="stylesheet" href="../assets/site-controls-20260912.css">
   <link rel="stylesheet" href="../assets/layout-20261016.css"><link rel="stylesheet" href="../assets/header-alignment-20261016.css"><script src="../assets/header-alignment-20261016.js" defer></script><link rel="alternate" hreflang="en" href="https://sd.jenny.media/user-guide.html"><link rel="alternate" hreflang="zh-Hans" href="https://sd.jenny.media/zh-Hans/user-guide.html"><link rel="alternate" hreflang="zh-Hant" href="https://sd.jenny.media/zh-Hant/user-guide.html"><link rel="alternate" hreflang="ja" href="https://sd.jenny.media/ja/user-guide.html"><link rel="alternate" hreflang="ko" href="https://sd.jenny.media/ko/user-guide.html"><link rel="alternate" hreflang="de" href="https://sd.jenny.media/de/user-guide.html"><link rel="alternate" hreflang="fr" href="https://sd.jenny.media/fr/user-guide.html"><link rel="alternate" hreflang="es" href="https://sd.jenny.media/es/user-guide.html"><link rel="alternate" hreflang="pt-BR" href="https://sd.jenny.media/pt-BR/user-guide.html"><link rel="alternate" hreflang="it" href="https://sd.jenny.media/it/user-guide.html"><link rel="alternate" hreflang="x-default" href="https://sd.jenny.media/user-guide.html"></head>
 <body class="preload">
@@ -103,6 +107,19 @@
                     <li data-i18n="m214"><code>Command-,</code> : réglages.</li>
                 </ul>
             </div>
+        </section>
+
+        <section id="command-line" class="section section-divider two-column">
+            <div class="section-header">
+                <h2 data-i18n="guide.cli.title">Utiliser la ligne de commande.</h2>
+                <p data-i18n="guide.cli.intro">À partir de la version 1.4, SD Card Import utilise les dossiers sélectionnés dans l’app. L’accès en ligne de commande est désactivé par défaut.</p>
+                <p data-i18n="guide.cli.full">Avec « Accès complet », tout outil local peut lancer des importations, annuler des opérations en ligne de commande et éjecter des périphériques sans nouvelle confirmation.</p>
+            </div>
+            <ol class="workflow-steps">
+                <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">Afficher l’aide.</h3><p data-i18n="guide.cli.help.body">Ouvrez Réglages → Avancé → Accès en ligne de commande. Cliquez sur « <code>Copier la commande CLI</code> », collez la commande dans Terminal et exécutez-la. La liste des commandes s’affiche même si l’accès est désactivé.</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="guide.cli.scan.title">Commencer en lecture seule.</h3><p data-i18n="guide.cli.scan.body">Sélectionnez « <code>Lecture seule</code> » dans l’app. Dans Terminal, remplacez <code>help</code> par <code>scan</code> pour compter les fichiers de la carte. Relancez la commande avec <code>status</code> pour suivre la progression.</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="guide.cli.output.title">Lire les résultats JSON.</h3><p data-i18n="guide.cli.output.body">Terminal affiche le JSON avec une indentation. Les fichiers et les tubes reçoivent une seule ligne. Ajoutez <code>--pretty</code> ou <code>--compact</code> pour choisir le format. Pour filtrer les résultats, transmettez-les à <code>jq</code> via un tube.</p></div></li>
+            </ol>
         </section>
 
         <section class="section section-divider">

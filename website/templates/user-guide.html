@@ -22,6 +22,10 @@
     <link rel="canonical" href="https://sd.jenny.media/user-guide.html">
     <link rel="stylesheet" href="assets/site-20260512.css?v=20260530c">
     <link rel="stylesheet" href="assets/redesign-20260906.css">
+    <style>
+        #command-line code { display: inline-block; max-width: 100%; }
+        #command-line .section-header p + p { margin-top: 1em; }
+    </style>
 <link rel="stylesheet" href="assets/site-controls-20260912.css">
   <link rel="stylesheet" href="assets/layout-20261016.css"><link rel="stylesheet" href="assets/header-alignment-20261016.css"><script src="assets/header-alignment-20261016.js" defer></script></head>
 <body class="preload">
@@ -103,6 +107,19 @@
                     <li data-i18n="m214"><code>Command-,</code>: Settings.</li>
                 </ul>
             </div>
+        </section>
+
+        <section id="command-line" class="section section-divider two-column">
+            <div class="section-header">
+                <h2 data-i18n="guide.cli.title">Use the command line.</h2>
+                <p data-i18n="guide.cli.intro">SD Card Import 1.4 or later uses the folders you select in the app. Command-line access is off by default.</p>
+                <p data-i18n="guide.cli.full">Full Access lets any local tool start imports, cancel command-line operations and eject devices without another prompt.</p>
+            </div>
+            <ol class="workflow-steps">
+                <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">Try the help command.</h3><p data-i18n="guide.cli.help.body">Open Settings → Advanced → Command-Line Access. Click <code>Copy CLI Command</code> and paste it into Terminal. Run it to see the available commands, even with access off.</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="guide.cli.scan.title">Start with Read Only.</h3><p data-i18n="guide.cli.scan.body">Choose <code>Read Only</code> in the app. In Terminal, replace <code>help</code> with <code>scan</code> to count files on the card. Run the command again with <code>status</code> to check progress.</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="guide.cli.output.title">Read the JSON output.</h3><p data-i18n="guide.cli.output.body">Terminal shows indented JSON. Pipes and files get one line. Append <code>--pretty</code> or <code>--compact</code> to choose the format. For filtering, pipe the output to <code>jq</code>.</p></div></li>
+            </ol>
         </section>
 
         <section class="section section-divider">

@@ -22,6 +22,10 @@
     <link rel="canonical" href="https://sd.jenny.media/zh-Hans/user-guide.html">
     <link rel="stylesheet" href="../assets/site-20260512.css?v=20260530c">
     <link rel="stylesheet" href="../assets/redesign-20260906.css">
+    <style>
+        #command-line code { display: inline-block; max-width: 100%; }
+        #command-line .section-header p + p { margin-top: 1em; }
+    </style>
 <link rel="stylesheet" href="../assets/site-controls-20260912.css">
   <link rel="stylesheet" href="../assets/layout-20261016.css"><link rel="stylesheet" href="../assets/header-alignment-20261016.css"><script src="../assets/header-alignment-20261016.js" defer></script><link rel="alternate" hreflang="en" href="https://sd.jenny.media/user-guide.html"><link rel="alternate" hreflang="zh-Hans" href="https://sd.jenny.media/zh-Hans/user-guide.html"><link rel="alternate" hreflang="zh-Hant" href="https://sd.jenny.media/zh-Hant/user-guide.html"><link rel="alternate" hreflang="ja" href="https://sd.jenny.media/ja/user-guide.html"><link rel="alternate" hreflang="ko" href="https://sd.jenny.media/ko/user-guide.html"><link rel="alternate" hreflang="de" href="https://sd.jenny.media/de/user-guide.html"><link rel="alternate" hreflang="fr" href="https://sd.jenny.media/fr/user-guide.html"><link rel="alternate" hreflang="es" href="https://sd.jenny.media/es/user-guide.html"><link rel="alternate" hreflang="pt-BR" href="https://sd.jenny.media/pt-BR/user-guide.html"><link rel="alternate" hreflang="it" href="https://sd.jenny.media/it/user-guide.html"><link rel="alternate" hreflang="x-default" href="https://sd.jenny.media/user-guide.html"></head>
 <body class="preload">
@@ -103,6 +107,19 @@
                     <li data-i18n="m214"><code>Command-,</code>：设置。</li>
                 </ul>
             </div>
+        </section>
+
+        <section id="command-line" class="section section-divider two-column">
+            <div class="section-header">
+                <h2 data-i18n="guide.cli.title">使用命令行</h2>
+                <p data-i18n="guide.cli.intro">SD Card Import 1.4 或更高版本会使用你在 App 中选择的文件夹。命令行访问默认关闭。</p>
+                <p data-i18n="guide.cli.full">开启“完全访问”后，任何本地工具都可以开始导入、取消命令行操作和推出设备，无需再次确认。</p>
+            </div>
+            <ol class="workflow-steps">
+                <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">试用帮助命令</h3><p data-i18n="guide.cli.help.body">打开“设置 → 高级 → 命令行访问”。点按“<code>复制 CLI 命令</code>”，将命令粘贴到终端并运行。即使未开启访问，也能查看可用命令。</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="guide.cli.scan.title">先试用只读模式</h3><p data-i18n="guide.cli.scan.body">在 App 中选择“<code>只读</code>”。在终端中将 <code>help</code> 替换为 <code>scan</code>，即可统计存储卡上的文件数量。再换成 <code>status</code> 运行，查看进度。</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="guide.cli.output.title">查看 JSON 输出</h3><p data-i18n="guide.cli.output.body">终端会显示带缩进的 JSON，输出到管道或文件时则为单行。在命令末尾添加 <code>--pretty</code> 或 <code>--compact</code> 可指定格式。需要筛选时，可通过管道将输出传给 <code>jq</code>。</p></div></li>
+            </ol>
         </section>
 
         <section class="section section-divider">

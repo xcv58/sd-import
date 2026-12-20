@@ -241,7 +241,7 @@
   "m252": "Informativa sulla privacy di SD Card Import.",
   "m253": "Come SD Card Import conserva i dati localmente e gestisce diagnostica, aggiornamenti e acquisti.",
   "m254": "Informativa sulla privacy",
-  "m255": "Ultimo aggiornamento: 2026-09-30. Questa informativa riguarda SD Card Import, un’app macOS per copiare foto e video da schede SD o cartelle di origine selezionate.",
+  "m255": "Ultimo aggiornamento: 2026-12-20. Questa informativa riguarda SD Card Import, un’app macOS per copiare foto e video da schede SD o cartelle di origine selezionate.",
   "m256": "Dati salvati localmente",
   "m257": "SD Card Import conserva impostazioni, autorizzazioni delle cartelle, cronologia delle importazioni e registri di rilevamento dei duplicati localmente sul Mac. Usa un contenitore App Group condiviso con l’assistente di rilevamento delle schede e può anche salvare preferenze tramite UserDefaults di macOS.",
   "m258": "Ricevute d’importazione portatili facoltative",
@@ -321,5 +321,18 @@
   "beta.step3.body": "Invia il feedback da TestFlight oppure scrivici indicando la versione dell’app e cosa è successo.",
   "beta.feedback": "Invia feedback sulla beta via e-mail",
   "guide.scan_both": "Usa {0}Scansiona entrambi{/0} per scansionare la memoria interna e la scheda della fotocamera. Controlla il piano condiviso, consulta i file di uno dei volumi o salta un volume, quindi avvia le importazioni in sequenza con un clic.",
-  "guide.rescan": "Se la copia si interrompe, i file già copiati restano nella destinazione. Ricollega la sorgente se necessario, scegli {0}Scansiona di nuovo la sorgente{/0} nella cronologia e controlla il nuovo piano."
+  "guide.rescan": "Se la copia si interrompe, i file già copiati restano nella destinazione. Ricollega la sorgente se necessario, scegli {0}Scansiona di nuovo la sorgente{/0} nella cronologia e controlla il nuovo piano.",
+  "home.cli.question": "Posso automatizzare le importazioni dal Terminale?",
+  "home.cli.answer": "Sì. Da SD Card Import 1.4 puoi usare gli script per scansionare una scheda, avviare un’importazione e verificare le copie. {0}Configura l’accesso da riga di comando{/0}.",
+  "guide.cli.title": "Usa la riga di comando.",
+  "guide.cli.intro": "Dalla versione 1.4, SD Card Import usa le cartelle che selezioni nell’app. L’accesso da riga di comando è disattivato di default.",
+  "guide.cli.full": "Con “Accesso completo”, qualsiasi strumento locale può avviare importazioni, annullare operazioni da riga di comando ed espellere dispositivi senza ulteriori conferme.",
+  "guide.cli.help.title": "Prova il comando di aiuto.",
+  "guide.cli.help.body": "Apri Impostazioni → Avanzate → Accesso da riga di comando. Fai clic su “{0}Copia comando CLI{/0}”, incolla il comando nel Terminale ed eseguilo. Vedrai i comandi disponibili anche con l’accesso disattivato.",
+  "guide.cli.scan.title": "Inizia in sola lettura.",
+  "guide.cli.scan.body": "Scegli “{0}Sola lettura{/0}” nell’app. Nel Terminale, sostituisci {1}help{/1} con {2}scan{/2} per contare i file sulla scheda. Esegui di nuovo il comando con {3}status{/3} per controllare l’avanzamento.",
+  "guide.cli.output.title": "Leggi l’output JSON.",
+  "guide.cli.output.body": "Il Terminale mostra il JSON con rientri. Le pipe e i file ricevono una sola riga. Aggiungi {0}--pretty{/0} o {1}--compact{/1} per scegliere il formato. Per filtrare i risultati, invia l’output a {2}jq{/2} tramite una pipe.",
+  "privacy.cli.body": "L’accesso da riga di comando è disattivato di default. Se lo attivi, qualsiasi strumento locale può consultare le autorizzazioni delle cartelle, i risultati delle scansioni e delle verifiche, le importazioni recenti e lo stato degli acquisti. “Accesso completo” consente anche di importare, annullare ed espellere senza ulteriori conferme. I comandi vengono eseguiti in locale. Altri strumenti potrebbero trattare i dati in modo diverso.",
+  "privacy.cli.title": "Accesso da riga di comando"
 }

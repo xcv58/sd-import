@@ -108,6 +108,15 @@ def check():
             ids = [n.attrs['id'] for n in nodes if 'id' in n.attrs]
             assert len(ids) == len(set(ids)), (path, 'duplicate id')
             assert len([n for n in nodes if n.tag == 'h1']) == 1
+            # Settings and the homepage both open this section directly.
+            if page == 'index':
+                guide = 'user-guide.html' + ('?lang=en' if language == 'en' else '') + '#command-line'
+                assert any(n.tag == 'a' and n.attrs.get('href') == guide for n in nodes), (path, guide)
+            if page == 'user-guide':
+                assert 'command-line' in ids, (path, 'missing command-line guide')
+                section = next(n for n in nodes if n.attrs.get('id') == 'command-line')
+                examples = {n.content() for n in section.all() if n.tag == 'code'}
+                assert {'help', 'scan', 'status', '--pretty', '--compact', 'jq'} <= examples, (path, examples)
             if page in UNLISTED_PAGES:
                 robots = next(n for n in nodes if n.tag == 'meta' and n.attrs.get('name') == 'robots')
                 assert {'noindex', 'nofollow', 'noarchive'} <= set(robots.attrs['content'].replace(' ', '').split(',')), path

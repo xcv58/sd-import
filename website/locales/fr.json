@@ -241,7 +241,7 @@
   "m252": "Politique de confidentialité de SD Card Import.",
   "m253": "Comment SD Card Import stocke les données localement et gère les diagnostics, les mises à jour et les achats.",
   "m254": "Politique de confidentialité",
-  "m255": "Dernière mise à jour : 2026-09-30. Cette politique concerne SD Card Import, une app macOS qui copie les photos et vidéos de cartes SD ou de dossiers sources sélectionnés.",
+  "m255": "Dernière mise à jour : 2026-12-20. Cette politique concerne SD Card Import, une app macOS qui copie les photos et vidéos de cartes SD ou de dossiers sources sélectionnés.",
   "m256": "Données stockées localement",
   "m257": "SD Card Import conserve les réglages, les autorisations de dossiers, l’historique des imports et les données de détection des doublons localement sur votre Mac. L’app utilise un conteneur App Group partagé avec son auxiliaire de détection des cartes et peut aussi enregistrer des préférences via macOS UserDefaults.",
   "m258": "Reçus d’import portables facultatifs",
@@ -321,5 +321,18 @@
   "beta.step3.body": "Envoyez vos retours depuis TestFlight, ou écrivez-nous en précisant la version de l’app et ce qui s’est passé.",
   "beta.feedback": "Envoyer un retour bêta par e-mail",
   "guide.scan_both": "Utilisez {0}Analyser les deux{/0} pour analyser le stockage interne et la carte mémoire de l’appareil. Vérifiez le plan commun, consultez les fichiers du volume de votre choix ou ignorez un volume, puis lancez les imports successifs en un clic.",
-  "guide.rescan": "Si la copie est interrompue, les fichiers déjà copiés restent à destination. Reconnectez la source si nécessaire, choisissez {0}Réanalyser la source{/0} dans l’historique et vérifiez le nouveau plan."
+  "guide.rescan": "Si la copie est interrompue, les fichiers déjà copiés restent à destination. Reconnectez la source si nécessaire, choisissez {0}Réanalyser la source{/0} dans l’historique et vérifiez le nouveau plan.",
+  "home.cli.question": "Puis-je automatiser les importations depuis Terminal ?",
+  "home.cli.answer": "Oui. À partir de SD Card Import 1.4, vos scripts peuvent analyser une carte, lancer une importation et vérifier les copies. {0}Configurer l’accès en ligne de commande{/0}.",
+  "guide.cli.title": "Utiliser la ligne de commande.",
+  "guide.cli.intro": "À partir de la version 1.4, SD Card Import utilise les dossiers sélectionnés dans l’app. L’accès en ligne de commande est désactivé par défaut.",
+  "guide.cli.full": "Avec « Accès complet », tout outil local peut lancer des importations, annuler des opérations en ligne de commande et éjecter des périphériques sans nouvelle confirmation.",
+  "guide.cli.help.title": "Afficher l’aide.",
+  "guide.cli.help.body": "Ouvrez Réglages → Avancé → Accès en ligne de commande. Cliquez sur « {0}Copier la commande CLI{/0} », collez la commande dans Terminal et exécutez-la. La liste des commandes s’affiche même si l’accès est désactivé.",
+  "guide.cli.scan.title": "Commencer en lecture seule.",
+  "guide.cli.scan.body": "Sélectionnez « {0}Lecture seule{/0} » dans l’app. Dans Terminal, remplacez {1}help{/1} par {2}scan{/2} pour compter les fichiers de la carte. Relancez la commande avec {3}status{/3} pour suivre la progression.",
+  "guide.cli.output.title": "Lire les résultats JSON.",
+  "guide.cli.output.body": "Terminal affiche le JSON avec une indentation. Les fichiers et les tubes reçoivent une seule ligne. Ajoutez {0}--pretty{/0} ou {1}--compact{/1} pour choisir le format. Pour filtrer les résultats, transmettez-les à {2}jq{/2} via un tube.",
+  "privacy.cli.body": "L’accès en ligne de commande est désactivé par défaut. Une fois activé, tout outil local peut consulter les autorisations des dossiers, les résultats des analyses et des vérifications, les importations récentes et l’état des achats. « Accès complet » permet aussi d’importer, d’annuler et d’éjecter sans nouvelle confirmation. Les commandes sont exécutées localement. D’autres outils peuvent traiter les données différemment.",
+  "privacy.cli.title": "Accès en ligne de commande"
 }

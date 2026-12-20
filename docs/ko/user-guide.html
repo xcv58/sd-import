@@ -22,6 +22,10 @@
     <link rel="canonical" href="https://sd.jenny.media/ko/user-guide.html">
     <link rel="stylesheet" href="../assets/site-20260512.css?v=20260530c">
     <link rel="stylesheet" href="../assets/redesign-20260906.css">
+    <style>
+        #command-line code { display: inline-block; max-width: 100%; }
+        #command-line .section-header p + p { margin-top: 1em; }
+    </style>
 <link rel="stylesheet" href="../assets/site-controls-20260912.css">
   <link rel="stylesheet" href="../assets/layout-20261016.css"><link rel="stylesheet" href="../assets/header-alignment-20261016.css"><script src="../assets/header-alignment-20261016.js" defer></script><link rel="alternate" hreflang="en" href="https://sd.jenny.media/user-guide.html"><link rel="alternate" hreflang="zh-Hans" href="https://sd.jenny.media/zh-Hans/user-guide.html"><link rel="alternate" hreflang="zh-Hant" href="https://sd.jenny.media/zh-Hant/user-guide.html"><link rel="alternate" hreflang="ja" href="https://sd.jenny.media/ja/user-guide.html"><link rel="alternate" hreflang="ko" href="https://sd.jenny.media/ko/user-guide.html"><link rel="alternate" hreflang="de" href="https://sd.jenny.media/de/user-guide.html"><link rel="alternate" hreflang="fr" href="https://sd.jenny.media/fr/user-guide.html"><link rel="alternate" hreflang="es" href="https://sd.jenny.media/es/user-guide.html"><link rel="alternate" hreflang="pt-BR" href="https://sd.jenny.media/pt-BR/user-guide.html"><link rel="alternate" hreflang="it" href="https://sd.jenny.media/it/user-guide.html"><link rel="alternate" hreflang="x-default" href="https://sd.jenny.media/user-guide.html"></head>
 <body class="preload">
@@ -103,6 +107,19 @@
                     <li data-i18n="m214"><code>Command-,</code>: 설정.</li>
                 </ul>
             </div>
+        </section>
+
+        <section id="command-line" class="section section-divider two-column">
+            <div class="section-header">
+                <h2 data-i18n="guide.cli.title">명령줄 사용하기</h2>
+                <p data-i18n="guide.cli.intro">SD Card Import 1.4 이상에서는 앱에서 선택한 폴더를 사용합니다. 명령줄 접근은 기본적으로 꺼져 있습니다.</p>
+                <p data-i18n="guide.cli.full">‘전체 접근’을 선택하면 Mac의 모든 로컬 도구가 추가 확인 없이 가져오기를 시작하고, 명령줄 작업을 취소하고, 기기를 추출할 수 있습니다.</p>
+            </div>
+            <ol class="workflow-steps">
+                <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">도움말 명령을 실행하세요.</h3><p data-i18n="guide.cli.help.body">설정 → 고급 → 명령줄 접근을 엽니다. ‘<code>CLI 명령 복사</code>’를 클릭한 다음 터미널에 붙여넣고 실행하세요. 접근이 꺼져 있어도 사용 가능한 명령이 표시됩니다.</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="guide.cli.scan.title">읽기 전용으로 시작하세요.</h3><p data-i18n="guide.cli.scan.body">앱에서 ‘<code>읽기 전용</code>’을 선택하세요. 터미널에서 <code>help</code>를 <code>scan</code>으로 바꿔 실행하면 카드의 파일 수를 집계합니다. <code>status</code>로 바꿔 다시 실행하면 진행 상황을 확인할 수 있습니다.</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="guide.cli.output.title">JSON 출력을 확인하세요.</h3><p data-i18n="guide.cli.output.body">터미널에서는 JSON에 들여쓰기가 적용되며 파이프와 파일에는 한 줄로 출력됩니다. 명령 끝에 <code>--pretty</code> 또는 <code>--compact</code>를 추가해 형식을 지정하세요. 필터링하려면 파이프로 출력을 <code>jq</code>에 전달하세요.</p></div></li>
+            </ol>
         </section>
 
         <section class="section section-divider">

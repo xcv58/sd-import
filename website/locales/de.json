@@ -241,7 +241,7 @@
   "m252": "Datenschutzerklärung für SD Card Import.",
   "m253": "Wie SD Card Import Daten lokal speichert und mit Diagnose, Updates und Käufen umgeht.",
   "m254": "Datenschutzerklärung",
-  "m255": "Stand: 2026-09-30. Diese Erklärung gilt für SD Card Import, eine macOS-App zum Kopieren von Fotos und Videos von SD-Karten oder ausgewählten Quellordnern.",
+  "m255": "Stand: 2026-12-20. Diese Erklärung gilt für SD Card Import, eine macOS-App zum Kopieren von Fotos und Videos von SD-Karten oder ausgewählten Quellordnern.",
   "m256": "Lokal gespeicherte Daten",
   "m257": "SD Card Import speichert Einstellungen, Ordnerberechtigungen, Importverlauf und Einträge zur Duplikaterkennung lokal auf deinem Mac. Es nutzt einen App-Group-Container gemeinsam mit dem Helfer zur Kartenerkennung und kann Einstellungen auch über macOS UserDefaults speichern.",
   "m258": "Optionale portable Importbelege",
@@ -321,5 +321,18 @@
   "beta.step3.body": "Sende Feedback über TestFlight oder schreibe uns eine E-Mail mit der App-Version und einer Beschreibung des Problems.",
   "beta.feedback": "Beta-Feedback per E-Mail senden",
   "guide.scan_both": "Mit {0}Beide scannen{/0} scannst du den internen Speicher und die Speicherkarte der Kamera zusammen. Prüfe den gemeinsamen Plan, sieh dir die Dateien eines Volumes an oder überspringe ein Volume und starte die Importe mit einem Klick nacheinander.",
-  "guide.rescan": "Wird der Kopiervorgang unterbrochen, bleiben bereits kopierte Dateien am Zielort. Verbinde die Quelle bei Bedarf erneut, wähle im Verlauf {0}Quelle erneut scannen{/0} und prüfe den neuen Plan."
+  "guide.rescan": "Wird der Kopiervorgang unterbrochen, bleiben bereits kopierte Dateien am Zielort. Verbinde die Quelle bei Bedarf erneut, wähle im Verlauf {0}Quelle erneut scannen{/0} und prüfe den neuen Plan.",
+  "home.cli.question": "Kann ich Importe im Terminal automatisieren?",
+  "home.cli.answer": "Ja. Ab SD Card Import 1.4 können Skripte Karten scannen, Importe starten und Kopien überprüfen. {0}Befehlszeilenzugriff einrichten{/0}.",
+  "guide.cli.title": "Die Befehlszeile verwenden.",
+  "guide.cli.intro": "Ab Version 1.4 verwendet SD Card Import die in der App ausgewählten Ordner. Der Befehlszeilenzugriff ist standardmäßig ausgeschaltet.",
+  "guide.cli.full": "Mit „Vollzugriff“ kann jedes lokale Programm ohne weitere Rückfrage Importe starten, Befehlszeilenvorgänge abbrechen und Geräte auswerfen.",
+  "guide.cli.help.title": "Die Hilfe aufrufen.",
+  "guide.cli.help.body": "Öffne Einstellungen → Erweitert → Befehlszeilenzugriff. Klicke auf „{0}CLI-Befehl kopieren{/0}“, füge den Befehl im Terminal ein und führe ihn aus. Die verfügbaren Befehle werden auch bei ausgeschaltetem Zugriff angezeigt.",
+  "guide.cli.scan.title": "Mit Lesezugriff beginnen.",
+  "guide.cli.scan.body": "Wähle „{0}Nur Lesen{/0}“ in der App. Ersetze im Terminal {1}help{/1} durch {2}scan{/2}, um die Dateien auf der Karte zu zählen. Führe den Befehl mit {3}status{/3} erneut aus, um den Fortschritt zu prüfen.",
+  "guide.cli.output.title": "JSON-Ausgabe lesen.",
+  "guide.cli.output.body": "Das Terminal zeigt eingerücktes JSON an. Pipes und Dateien erhalten eine Zeile. Hänge {0}--pretty{/0} oder {1}--compact{/1} an, um das Format zu wählen. Zum Filtern leite die Ausgabe an {2}jq{/2} weiter.",
+  "privacy.cli.body": "Der Befehlszeilenzugriff ist standardmäßig ausgeschaltet. Ist er aktiv, kann jedes lokale Programm Ordnerberechtigungen, Scan- und Prüfergebnisse, letzte Importe und den Kaufstatus abfragen. „Vollzugriff“ erlaubt auch Importe, Abbrüche und das Auswerfen von Geräten ohne weitere Rückfrage. Befehle werden lokal ausgeführt. Andere Programme können Daten anders verarbeiten.",
+  "privacy.cli.title": "Befehlszeilenzugriff"
 }

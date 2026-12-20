@@ -241,7 +241,7 @@
   "m252": "Privacy policy for SD Card Import.",
   "m253": "How SD Card Import stores data locally and handles diagnostics, updates, and purchases.",
   "m254": "Privacy Policy",
-  "m255": "Last updated: 2026-09-30. This policy covers SD Card Import, a macOS app for copying photos and videos from SD cards or selected source folders.",
+  "m255": "Last updated: 2026-12-20. This policy covers SD Card Import, a macOS app for copying photos and videos from SD cards or selected source folders.",
   "m256": "Data stored locally",
   "m257": "SD Card Import stores settings, folder permissions, import history, and duplicate-detection records locally on your Mac. It uses an App Group container shared with its card-detection helper and may also store preferences through macOS UserDefaults.",
   "m258": "Optional import history on your card",
@@ -321,5 +321,18 @@
   "beta.step3.body": "Send feedback from TestFlight, or email us with the app version and what happened.",
   "beta.feedback": "Email beta feedback",
   "guide.scan_both": "Use {0}Scan Both{/0} to scan the camera’s internal storage and memory card together. Review one shared plan, browse files from either volume or skip either volume, then start the included imports in sequence with one click.",
-  "guide.rescan": "If copying is interrupted, completed files stay in your destination. Reconnect the source if needed, choose {0}Rescan Source{/0} in History, and review the new plan."
+  "guide.rescan": "If copying is interrupted, completed files stay in your destination. Reconnect the source if needed, choose {0}Rescan Source{/0} in History, and review the new plan.",
+  "home.cli.question": "Can I automate imports from Terminal?",
+  "home.cli.answer": "Yes. With SD Card Import 1.4 or later, scripts can scan a card, start an import and verify copies. {0}Set up command-line access{/0}.",
+  "guide.cli.title": "Use the command line.",
+  "guide.cli.intro": "SD Card Import 1.4 or later uses the folders you select in the app. Command-line access is off by default.",
+  "guide.cli.full": "Full Access lets any local tool start imports, cancel command-line operations and eject devices without another prompt.",
+  "guide.cli.help.title": "Try the help command.",
+  "guide.cli.help.body": "Open Settings → Advanced → Command-Line Access. Click {0}Copy CLI Command{/0} and paste it into Terminal. Run it to see the available commands, even with access off.",
+  "guide.cli.scan.title": "Start with Read Only.",
+  "guide.cli.scan.body": "Choose {0}Read Only{/0} in the app. In Terminal, replace {1}help{/1} with {2}scan{/2} to count files on the card. Run the command again with {3}status{/3} to check progress.",
+  "guide.cli.output.title": "Read the JSON output.",
+  "guide.cli.output.body": "Terminal shows indented JSON. Pipes and files get one line. Append {0}--pretty{/0} or {1}--compact{/1} to choose the format. For filtering, pipe the output to {2}jq{/2}.",
+  "privacy.cli.body": "Command-line access is off by default. When enabled, any local tool can check folder permissions, scan and verification results, recent imports, and purchase status. Full Access also allows imports, cancellation and ejection without another prompt. Commands run locally. Other tools may handle data differently.",
+  "privacy.cli.title": "Command-Line Access"
 }
