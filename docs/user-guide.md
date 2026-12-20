@@ -115,7 +115,9 @@ Maintain backups and verify copied files before formatting a card.
 ## Command-Line Access
 
 To let a local tool check folders, scan media, verify copies or read History
-and purchase status, choose **Settings → General → Command-Line Access → Read Only**.
+and purchase status, choose **Settings → Advanced → Command-Line Access → Read Only**.
+Choose **Copy CLI Command** and paste it into Terminal to see the available
+commands. Help works even when access is off.
 Full Access also allows imports, cancellation and ejection without a new prompt.
 Every local tool that can launch the app can use the selected level. Leave
 it Off unless you need automation. See the [command-line guide](cli.md).

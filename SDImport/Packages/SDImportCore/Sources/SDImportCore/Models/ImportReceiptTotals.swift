@@ -1,10 +1,5 @@
 import Foundation
 
-enum ImportPlanExclusion: String {
-    case planOptions = "excluded_by_import_selection"
-    case fileSelection = "excluded_by_review_selection"
-}
-
 public struct ImportSkippedBreakdown: Equatable, Sendable {
     public internal(set) var leftOutBySelection = 0
     public internal(set) var outsideImportPlan = 0

@@ -1,6 +1,6 @@
 # SD Card Import Privacy Policy
 
-Last updated: 2026-09-30
+Last updated: 2026-12-20
 
 This policy covers SD Card Import, a macOS app for copying photos and videos
 from SD cards or selected source folders.

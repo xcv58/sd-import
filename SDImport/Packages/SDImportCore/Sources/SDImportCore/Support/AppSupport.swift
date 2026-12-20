@@ -5,6 +5,12 @@ public enum AppSupport {
     public static let privacyPolicyURL = URL(string: "https://sd.jenny.media/privacy.html")!
     public static let guideURL = URL(string: "https://sd.jenny.media/support.html")!
 
+    public static func commandLineGuideURL(language: AppLanguage = L10n.activeLanguage) -> URL {
+        let locale = language == .system ? AppLanguage.systemDefault() : language
+        let page = locale == .english ? "user-guide.html?lang=en" : "\(locale.rawValue)/user-guide.html"
+        return URL(string: "https://sd.jenny.media/\(page)#command-line")!
+    }
+
     public static func feedbackEmailURL(
         appName: String,
         appVersion: String,

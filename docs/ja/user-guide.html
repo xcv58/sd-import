@@ -22,6 +22,10 @@
     <link rel="canonical" href="https://sd.jenny.media/ja/user-guide.html">
     <link rel="stylesheet" href="../assets/site-20260512.css?v=20260530c">
     <link rel="stylesheet" href="../assets/redesign-20260906.css">
+    <style>
+        #command-line code { display: inline-block; max-width: 100%; }
+        #command-line .section-header p + p { margin-top: 1em; }
+    </style>
 <link rel="stylesheet" href="../assets/site-controls-20260912.css">
   <link rel="stylesheet" href="../assets/layout-20261016.css"><link rel="stylesheet" href="../assets/header-alignment-20261016.css"><script src="../assets/header-alignment-20261016.js" defer></script><link rel="alternate" hreflang="en" href="https://sd.jenny.media/user-guide.html"><link rel="alternate" hreflang="zh-Hans" href="https://sd.jenny.media/zh-Hans/user-guide.html"><link rel="alternate" hreflang="zh-Hant" href="https://sd.jenny.media/zh-Hant/user-guide.html"><link rel="alternate" hreflang="ja" href="https://sd.jenny.media/ja/user-guide.html"><link rel="alternate" hreflang="ko" href="https://sd.jenny.media/ko/user-guide.html"><link rel="alternate" hreflang="de" href="https://sd.jenny.media/de/user-guide.html"><link rel="alternate" hreflang="fr" href="https://sd.jenny.media/fr/user-guide.html"><link rel="alternate" hreflang="es" href="https://sd.jenny.media/es/user-guide.html"><link rel="alternate" hreflang="pt-BR" href="https://sd.jenny.media/pt-BR/user-guide.html"><link rel="alternate" hreflang="it" href="https://sd.jenny.media/it/user-guide.html"><link rel="alternate" hreflang="x-default" href="https://sd.jenny.media/user-guide.html"></head>
 <body class="preload">
@@ -103,6 +107,19 @@
                     <li data-i18n="m214"><code>Command-,</code>：設定。</li>
                 </ul>
             </div>
+        </section>
+
+        <section id="command-line" class="section section-divider two-column">
+            <div class="section-header">
+                <h2 data-i18n="guide.cli.title">コマンドラインを使う</h2>
+                <p data-i18n="guide.cli.intro">SD Card Import 1.4 以降では、アプリで選択したフォルダを使用します。コマンドラインアクセスは初期設定ではオフです。</p>
+                <p data-i18n="guide.cli.full">「フルアクセス」を選択すると、Mac 上のすべてのツールが確認なしで読み込みの開始、コマンドライン操作のキャンセル、デバイスの取り出しを行えます。</p>
+            </div>
+            <ol class="workflow-steps">
+                <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">ヘルプを表示する</h3><p data-i18n="guide.cli.help.body">「設定 → 詳細 → コマンドラインアクセス」を開きます。「<code>CLI コマンドをコピー</code>」をクリックしてターミナルに貼り付け、実行します。アクセスがオフでも、使用できるコマンドが表示されます。</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="guide.cli.scan.title">読み取り専用で試す</h3><p data-i18n="guide.cli.scan.body">アプリで「<code>読み取り専用</code>」を選びます。ターミナルで <code>help</code> を <code>scan</code> に置き換えて実行すると、カード上のファイル数を集計できます。<code>status</code> に置き換えて再度実行すると、進捗を確認できます。</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="guide.cli.output.title">JSON 出力を確認する</h3><p data-i18n="guide.cli.output.body">ターミナルでは JSON がインデント付きで表示され、パイプやファイルには 1 行で出力されます。末尾に <code>--pretty</code> または <code>--compact</code> を付けて形式を指定できます。絞り込むには、パイプで <code>jq</code> に渡します。</p></div></li>
+            </ol>
         </section>
 
         <section class="section section-divider">

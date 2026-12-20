@@ -2,6 +2,7 @@
 import SDImportCore
 import StoreKit
 import StoreKitTest
+import SwiftUI
 import XCTest
 @testable import SDImportForMac
 
@@ -519,6 +520,99 @@ final class CLIIntegrationTests: XCTestCase {
         _ = try await prepare()
         let refreshed = try await reply("review")
         XCTAssertEqual(refreshed["copyFiles"] as? Int, 1)
+    }
+
+    func testTerminalAndPipedOutputContainTheSameHelp() async throws {
+        let terminal = await CLITransport.output(for: ["help"], isTerminal: true)
+        let pipe = await CLITransport.output(for: ["help"], isTerminal: false)
+        XCTAssertEqual(terminal.exitCode, 0)
+        XCTAssertEqual(pipe.exitCode, 0)
+        XCTAssertEqual(terminal.data.last, 10)
+        XCTAssertGreaterThan(terminal.data.filter { $0 == 10 }.count, 1)
+        XCTAssertEqual(pipe.data.last, 10)
+        XCTAssertEqual(pipe.data.filter { $0 == 10 }.count, 1)
+        let help = try XCTUnwrap(JSONSerialization.jsonObject(with: terminal.data) as? NSDictionary)
+        XCTAssertEqual(help, try JSONSerialization.jsonObject(with: pipe.data) as? NSDictionary)
+        XCTAssertEqual(help["version"] as? Int, 1)
+        XCTAssertEqual(help["settings"] as? String, "Settings > Advanced > Command-Line Access")
+
+        let pretty = await CLITransport.output(for: ["--help", "--pretty"], isTerminal: false)
+        let compact = await CLITransport.output(for: ["--compact", "help"], isTerminal: true)
+        XCTAssertEqual(pretty.data, terminal.data)
+        XCTAssertEqual(compact.data, pipe.data)
+    }
+
+    func testOutputFlagsStayLocalAndPreserveAccessErrors() async throws {
+        let previous = cli.mode
+        defer { cli.setMode(previous) }
+        cli.setMode(.off)
+        let disabled = await CLITransport.output(for: ["status", "--compact"], isTerminal: true)
+        XCTAssertEqual(disabled.exitCode, 1)
+        XCTAssertEqual(disabled.data, CLITransport.json(["error": "disabled"]) + Data([10]))
+
+        cli.setMode(.readOnly)
+        let status = await CLITransport.output(for: ["status", "--pretty"], isTerminal: false)
+        XCTAssertEqual(status.exitCode, 0)
+        XCTAssertGreaterThan(status.data.filter { $0 == 10 }.count, 1)
+        let denied = await CLITransport.output(for: ["--pretty", "prepare"], isTerminal: false)
+        XCTAssertEqual(denied.exitCode, 1)
+        let error = try XCTUnwrap(JSONSerialization.jsonObject(with: denied.data) as? [String: Any])
+        XCTAssertEqual(error["error"] as? String, "read_only")
+    }
+
+    func testInvalidFormattingCannotBeMistakenForAJobID() async {
+        for args in [["status", "--pretty", "--compact"], ["--pretty", "status", "--pretty"],
+                     ["verify", "--compact"], ["retry", "--pretty", "job"], ["--compact", "import"]] {
+            let invalid = await CLITransport.output(for: args, isTerminal: false)
+            XCTAssertEqual(invalid.exitCode, 2, "\(args)")
+        }
+    }
+
+    func testCommandLineAccessAppearsOnlyInAdvancedSettings() async throws {
+        let suite = "SettingsTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = try XCTUnwrap(cli.purchases)
+        let frame = NSRect(x: 0, y: 0, width: 820, height: 720)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        func labels(_ view: NSView) -> [String] {
+            if let picker = view as? NSSegmentedControl {
+                return (0..<picker.segmentCount).compactMap { picker.label(forSegment: $0) }
+            }
+            return view.subviews.flatMap { labels($0) }
+        }
+        for pane in ["advanced", "general"] {
+            let model = AppModel(purchaseManager: manager, defaults: defaults, startsBootstrap: false)
+            defaults.set(pane, forKey: "SDImport.selectedSettingsPane")
+            let view = NSHostingView(rootView: SettingsView(appUpdater: AppUpdater())
+                .defaultAppStorage(defaults)
+                .environmentObject(model)
+                .environmentObject(manager))
+            window.contentView = view
+            let expected = pane == "advanced" ? L10n.tr("Full Access") : L10n.tr("System")
+            for _ in 0..<50 {
+                if labels(view).contains(expected) { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            let values = labels(view)
+            XCTAssertTrue(values.contains(expected), pane)
+            XCTAssertEqual(values.contains(L10n.tr("Full Access")), pane == "advanced")
+        }
+    }
+
+    func testSettingsCopyAShellQuotedHelpCommandAndLinkToLocalizedGuide() {
+        let url = URL(fileURLWithPath: "/Applications/Pat's $Apps/SD Card Import")
+        XCTAssertEqual(CLITransport.helpCommand(executableURL: url), #"'/Applications/Pat'\''s $Apps/SD Card Import' --cli help"#)
+        for language in AppLanguage.allCases where language != .system {
+            let guide = AppSupport.commandLineGuideURL(language: language)
+            XCTAssertEqual(guide.host, "sd.jenny.media")
+            XCTAssertEqual(guide.fragment, "command-line")
+            XCTAssertEqual(guide.path, language == .english ? "/user-guide.html" : "/\(language.rawValue)/user-guide.html")
+            XCTAssertEqual(guide.query, language == .english ? "lang=en" : nil)
+        }
     }
 
     func testOnlyExplicitCommandsAndIdentifiersAreAccepted() {

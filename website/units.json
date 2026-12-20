@@ -1487,5 +1487,79 @@
       "{0}": "<code>",
       "{/0}": "</code>"
     }
+  },
+  "home.cli.question": {
+    "page": "index",
+    "tokens": {}
+  },
+  "home.cli.answer": {
+    "page": "index",
+    "tokens": {
+      "{0}": "<a href=\"user-guide.html#command-line\">",
+      "{/0}": "</a>"
+    }
+  },
+  "guide.cli.title": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.cli.intro": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.cli.full": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.cli.help.title": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.cli.help.body": {
+    "page": "user-guide",
+    "tokens": {
+      "{0}": "<code>",
+      "{/0}": "</code>"
+    }
+  },
+  "guide.cli.scan.title": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.cli.scan.body": {
+    "page": "user-guide",
+    "tokens": {
+      "{0}": "<code>",
+      "{/0}": "</code>",
+      "{1}": "<code>",
+      "{/1}": "</code>",
+      "{2}": "<code>",
+      "{/2}": "</code>",
+      "{3}": "<code>",
+      "{/3}": "</code>"
+    }
+  },
+  "guide.cli.output.title": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.cli.output.body": {
+    "page": "user-guide",
+    "tokens": {
+      "{0}": "<code>",
+      "{/0}": "</code>",
+      "{1}": "<code>",
+      "{/1}": "</code>",
+      "{2}": "<code>",
+      "{/2}": "</code>"
+    }
+  },
+  "privacy.cli.body": {
+    "page": "privacy",
+    "tokens": {}
+  },
+  "privacy.cli.title": {
+    "page": "privacy",
+    "tokens": {}
   }
 }

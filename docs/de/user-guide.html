@@ -22,6 +22,10 @@
     <link rel="canonical" href="https://sd.jenny.media/de/user-guide.html">
     <link rel="stylesheet" href="../assets/site-20260512.css?v=20260530c">
     <link rel="stylesheet" href="../assets/redesign-20260906.css">
+    <style>
+        #command-line code { display: inline-block; max-width: 100%; }
+        #command-line .section-header p + p { margin-top: 1em; }
+    </style>
 <link rel="stylesheet" href="../assets/site-controls-20260912.css">
   <link rel="stylesheet" href="../assets/layout-20261016.css"><link rel="stylesheet" href="../assets/header-alignment-20261016.css"><script src="../assets/header-alignment-20261016.js" defer></script><link rel="alternate" hreflang="en" href="https://sd.jenny.media/user-guide.html"><link rel="alternate" hreflang="zh-Hans" href="https://sd.jenny.media/zh-Hans/user-guide.html"><link rel="alternate" hreflang="zh-Hant" href="https://sd.jenny.media/zh-Hant/user-guide.html"><link rel="alternate" hreflang="ja" href="https://sd.jenny.media/ja/user-guide.html"><link rel="alternate" hreflang="ko" href="https://sd.jenny.media/ko/user-guide.html"><link rel="alternate" hreflang="de" href="https://sd.jenny.media/de/user-guide.html"><link rel="alternate" hreflang="fr" href="https://sd.jenny.media/fr/user-guide.html"><link rel="alternate" hreflang="es" href="https://sd.jenny.media/es/user-guide.html"><link rel="alternate" hreflang="pt-BR" href="https://sd.jenny.media/pt-BR/user-guide.html"><link rel="alternate" hreflang="it" href="https://sd.jenny.media/it/user-guide.html"><link rel="alternate" hreflang="x-default" href="https://sd.jenny.media/user-guide.html"></head>
 <body class="preload">
@@ -103,6 +107,19 @@
                     <li data-i18n="m214"><code>Command-,</code>: Einstellungen.</li>
                 </ul>
             </div>
+        </section>
+
+        <section id="command-line" class="section section-divider two-column">
+            <div class="section-header">
+                <h2 data-i18n="guide.cli.title">Die Befehlszeile verwenden.</h2>
+                <p data-i18n="guide.cli.intro">Ab Version 1.4 verwendet SD Card Import die in der App ausgewählten Ordner. Der Befehlszeilenzugriff ist standardmäßig ausgeschaltet.</p>
+                <p data-i18n="guide.cli.full">Mit „Vollzugriff“ kann jedes lokale Programm ohne weitere Rückfrage Importe starten, Befehlszeilenvorgänge abbrechen und Geräte auswerfen.</p>
+            </div>
+            <ol class="workflow-steps">
+                <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">Die Hilfe aufrufen.</h3><p data-i18n="guide.cli.help.body">Öffne Einstellungen → Erweitert → Befehlszeilenzugriff. Klicke auf „<code>CLI-Befehl kopieren</code>“, füge den Befehl im Terminal ein und führe ihn aus. Die verfügbaren Befehle werden auch bei ausgeschaltetem Zugriff angezeigt.</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="guide.cli.scan.title">Mit Lesezugriff beginnen.</h3><p data-i18n="guide.cli.scan.body">Wähle „<code>Nur Lesen</code>“ in der App. Ersetze im Terminal <code>help</code> durch <code>scan</code>, um die Dateien auf der Karte zu zählen. Führe den Befehl mit <code>status</code> erneut aus, um den Fortschritt zu prüfen.</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="guide.cli.output.title">JSON-Ausgabe lesen.</h3><p data-i18n="guide.cli.output.body">Das Terminal zeigt eingerücktes JSON an. Pipes und Dateien erhalten eine Zeile. Hänge <code>--pretty</code> oder <code>--compact</code> an, um das Format zu wählen. Zum Filtern leite die Ausgabe an <code>jq</code> weiter.</p></div></li>
+            </ol>
         </section>
 
         <section class="section section-divider">

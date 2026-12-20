@@ -700,6 +700,8 @@
 "Already present" = "已存在";
 "Other skipped files" = "其他跳过的文件";
 
+"Copy CLI Command" = "复制 CLI 命令";
+"Command-Line Guide" = "命令行指南";
 "Command-Line Access" = "命令行访问";
 "Read Only" = "只读";
 "Full Access" = "完全访问";

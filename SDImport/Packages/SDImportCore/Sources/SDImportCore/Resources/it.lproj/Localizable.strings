@@ -700,6 +700,8 @@
 "Already present" = "Già presenti";
 "Other skipped files" = "Altri file ignorati";
 
+"Copy CLI Command" = "Copia comando CLI";
+"Command-Line Guide" = "Guida alla riga di comando";
 "Command-Line Access" = "Accesso da riga di comando";
 "Read Only" = "Sola lettura";
 "Full Access" = "Accesso completo";

@@ -23,29 +23,56 @@ enum CLITransport {
         return data
     }
 
+    static func helpCommand(executableURL: URL) -> String {
+        let path = executableURL.path.replacingOccurrences(of: "'", with: "'\\''")
+        return "'\(path)' --cli help"
+    }
+
     @MainActor static func run(_ arguments: [String]) async {
+        let result = await output(for: arguments, isTerminal: isatty(STDOUT_FILENO) == 1)
+        FileHandle.standardOutput.write(result.data)
+        exit(result.exitCode)
+    }
+
+    @MainActor static func output(for arguments: [String], isTerminal: Bool) async -> (data: Data, exitCode: Int32) {
+        // Formatting belongs to the client. The host always sees the original
+        // command grammar and sends a compact, size-limited response.
+        var pretty = isTerminal
         let response: Data
         do {
-            if arguments == ["help"] || arguments == ["--help"] || arguments.isEmpty {
+            var command = arguments
+            let formats = ["--pretty", "--compact"]
+            if let index = command.firstIndex(where: formats.contains) {
+                guard index == 0 || index == command.count - 1 else { throw Failure.invalidRequest }
+                pretty = command.remove(at: index) == "--pretty"
+                guard !command.contains(where: formats.contains) else { throw Failure.invalidRequest }
+            }
+            if command == ["help"] || command == ["--help"] || command.isEmpty {
                 response = json([
-                    "usage": "SD Card Import --cli <command>",
-                    "settings": "Settings > General > Command-Line Access",
+                    "usage": "SD Card Import --cli <command> [--pretty|--compact]",
+                    "settings": "Settings > Advanced > Command-Line Access",
+                    "output": "Indented JSON in Terminal, compact JSON in pipes and files.",
                     "readOnly": CLICommand.allCases.filter { !$0.requiresFullAccess }.map(\.usage),
                     "full": CLICommand.allCases.filter(\.requiresFullAccess).map(\.usage)
                 ])
-            } else if CLICommand.parse(arguments) == nil {
-                response = json(["error": "invalid_request"])
             } else {
-                response = try await send(arguments)
+                guard CLICommand.parse(command) != nil else { throw Failure.invalidRequest }
+                response = try await send(command)
             }
         } catch {
             response = json(["error": (error as? Failure ?? .transportError).rawValue])
         }
-        FileHandle.standardOutput.write(response + Data([10]))
         let result = try? JSONSerialization.jsonObject(with: response) as? [String: Any]
-        guard let result else { exit(1) }
-        if let code = result["error"] as? String { exit(code == "invalid_request" ? 2 : 1) }
-        exit(0)
+        guard let result else { return (response + Data([10]), 1) }
+        var data = response
+        if pretty, let indented = try? JSONSerialization.data(
+            withJSONObject: result, options: [.prettyPrinted, .sortedKeys]
+        ) {
+            data = indented
+        }
+        data.append(10)
+        guard let error = result["error"] as? String else { return (data, 0) }
+        return (data, error == "invalid_request" ? 2 : 1)
     }
 
     @MainActor static func send(_ arguments: [String]) async throws -> Data {

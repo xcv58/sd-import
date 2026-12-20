@@ -700,6 +700,8 @@
 "Already present" = "すでに存在";
 "Other skipped files" = "その他のスキップされたファイル";
 
+"Copy CLI Command" = "CLI コマンドをコピー";
+"Command-Line Guide" = "コマンドラインガイド";
 "Command-Line Access" = "コマンドラインアクセス";
 "Read Only" = "読み取り専用";
 "Full Access" = "フルアクセス";

@@ -29,7 +29,7 @@ Primary localization: English (U.S.).
 - Automate imports from Terminal or scripts using the folders you’ve selected in SD Card Import.
 - Choose Read Only to scan cards, check progress, and verify copies, or Full Access to start, cancel, and retry imports.
 - Find imports started from the command line in History with the new CLI label.
-- Command-line access is off by default and can be turned on in Settings under General.
+- Command-line access is off by default and can be turned on in Settings under Advanced.
 
 ## Version 1.3 macOS draft
 
