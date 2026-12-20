@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 
-from check_localizations import LANGUAGES, RESOURCES, ROOT, SOURCES, strings
+from check_localizations import LANGUAGES, RESOURCES, SOURCES, strings
 
 # Actual helper producers persist these English records, irrespective of their
 # process language. Feed them into receivers with different app preferences.
@@ -120,8 +120,9 @@ def verify(app):
         binary = scratch / 'Probe'
         subprocess.run([
             'xcrun', 'swiftc', '-parse-as-library', '-module-cache-path', str(scratch / 'module-cache'),
-            str(ROOT / 'SDImport/Packages/SDImportCore/Sources/SDImportCore/Localization/L10n.swift'),
-            str(ROOT / 'SDImport/Packages/SDImportCore/Sources/SDImportCore/Models/SDImportError.swift'),
+            str(SOURCES / 'SDImportCore/Localization/L10n.swift'),
+            str(SOURCES / 'SDImportCore/Models/ImportPlanExclusion.swift'),
+            str(SOURCES / 'SDImportCore/Models/SDImportError.swift'),
             str(source), '-o', str(binary),
         ], check=True)
         for index, target in enumerate([app, helper]):
