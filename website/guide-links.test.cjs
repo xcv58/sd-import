@@ -21,6 +21,19 @@ const fallbackLabels = {
   ja: '（英語）', ko: '(영어)', 'pt-BR': '(em inglês)',
 };
 
+for (const [locale, portable, readOnly] of [
+  ['zh-Hans', /开启便携导入记录.*可写的存储卡或源文件夹.*另一份记录/, /已锁定.*只读.*仍可导入.*无法将记录写入来源.*Mac 上的记录不受影响/],
+  ['zh-Hant', /開啟可攜式匯入記錄.*可寫入的記憶卡或來源資料夾.*另一份記錄/, /已鎖定.*唯讀.*仍可匯入.*無法將記錄寫入來源.*Mac 上的記錄不受影響/],
+]) {
+  test(locale + ' manual distinguishes local history from the optional copy on the source', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../docs', locale, 'user-guide.html'), 'utf8');
+    const note = html.match(/<li data-i18n="m205">([\s\S]*?)<\/li>/)?.[1];
+    assert.match(note, /<code>\.sd-import<\/code>/);
+    assert.match(note, portable);
+    assert.match(note, readOnly);
+  });
+}
+
 for (const locale of ['en', 'zh-Hans', 'zh-Hant', ...Object.keys(fallbackLabels)]) {
   test(locale + ' home and manual link to the correct guide editions and sections', () => {
     const dir = locale === 'en' ? '' : locale;
