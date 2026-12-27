@@ -1561,5 +1561,21 @@
   "privacy.cli.title": {
     "page": "privacy",
     "tokens": {}
+  },
+  "home.byDate": {
+    "page": "index",
+    "tokens": {}
+  },
+  "home.capacity": {
+    "page": "index",
+    "tokens": {}
+  },
+  "guide.checklist": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "privacy.website": {
+    "page": "privacy",
+    "tokens": {}
   }
 }

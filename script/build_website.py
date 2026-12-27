@@ -165,6 +165,11 @@ def render(page, language, catalog, english, units):
             target = "https://sd.jenny.media/" + ("" if language == "en" else language + "/") + ("" if page == "index" else page + ".html")
             node.attrs["href" if node.tag == "link" else "content"] = target
     head = next(node for node in tree.all() if node.tag == "head")
+    if page in PAGES:
+        # The invitation pages are unlisted and should never load analytics.
+        head.children.insert(2, Node("meta", {"name": "referrer", "content": "strict-origin"}))
+        src = "analytics.js" if language == "en" else "../analytics.js"
+        head.children.append(Node("script", {"async": "", "src": src}))
     for node in head.children:
         if node.tag == "script" and node.attrs.get("type") == "application/ld+json":
             schema = json.loads(node.children[0].text)

@@ -241,7 +241,7 @@
   "m252": "Datenschutzerklärung für SD Card Import.",
   "m253": "Wie SD Card Import Daten lokal speichert und mit Diagnose, Updates und Käufen umgeht.",
   "m254": "Datenschutzerklärung",
-  "m255": "Stand: 2026-12-20. Diese Erklärung gilt für SD Card Import, eine macOS-App zum Kopieren von Fotos und Videos von SD-Karten oder ausgewählten Quellordnern.",
+  "m255": "Stand: 2026-12-27. Diese Erklärung gilt für SD Card Import, eine macOS-App zum Kopieren von Fotos und Videos von SD-Karten oder ausgewählten Quellordnern.",
   "m256": "Lokal gespeicherte Daten",
   "m257": "SD Card Import speichert Einstellungen, Ordnerberechtigungen, Importverlauf und Einträge zur Duplikaterkennung lokal auf deinem Mac. Es nutzt einen App-Group-Container gemeinsam mit dem Helfer zur Kartenerkennung und kann Einstellungen auch über macOS UserDefaults speichern.",
   "m258": "Optionale portable Importbelege",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "JSON-Ausgabe lesen.",
   "guide.cli.output.body": "Das Terminal zeigt eingerücktes JSON an. Pipes und Dateien erhalten eine Zeile. Hänge {0}--pretty{/0} oder {1}--compact{/1} an, um das Format zu wählen. Zum Filtern leite die Ausgabe an {2}jq{/2} weiter.",
   "privacy.cli.body": "Der Befehlszeilenzugriff ist standardmäßig ausgeschaltet. Ist er aktiv, kann jedes lokale Programm Ordnerberechtigungen, Scan- und Prüfergebnisse, letzte Importe und den Kaufstatus abfragen. „Vollzugriff“ erlaubt auch Importe, Abbrüche und das Auswerfen von Geräten ohne weitere Rückfrage. Befehle werden lokal ausgeführt. Andere Programme können Daten anders verarbeiten.",
-  "privacy.cli.title": "Befehlszeilenzugriff"
+  "privacy.cli.title": "Befehlszeilenzugriff",
+  "home.byDate": "Importe auf dem Mac nach Datum ordnen (Englisch)",
+  "home.capacity": "Fotos pro Karte berechnen (Englisch)",
+  "guide.checklist": "Import vor dem Löschen der Karte prüfen (Englisch)",
+  "privacy.website": "Diese Website zählt Seitenaufrufe mit Vercel Web Analytics ohne Cookies. Die Mac-App nutzt diesen Dienst nicht."
 }

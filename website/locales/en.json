@@ -241,7 +241,7 @@
   "m252": "Privacy policy for SD Card Import.",
   "m253": "How SD Card Import stores data locally and handles diagnostics, updates, and purchases.",
   "m254": "Privacy Policy",
-  "m255": "Last updated: 2026-12-20. This policy covers SD Card Import, a macOS app for copying photos and videos from SD cards or selected source folders.",
+  "m255": "Last updated: 2026-12-27. This policy covers SD Card Import, a macOS app for copying photos and videos from SD cards or selected source folders.",
   "m256": "Data stored locally",
   "m257": "SD Card Import stores settings, folder permissions, import history, and duplicate-detection records locally on your Mac. It uses an App Group container shared with its card-detection helper and may also store preferences through macOS UserDefaults.",
   "m258": "Optional import history on your card",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "Read the JSON output.",
   "guide.cli.output.body": "Terminal shows indented JSON. Pipes and files get one line. Append {0}--pretty{/0} or {1}--compact{/1} to choose the format. For filtering, pipe the output to {2}jq{/2}.",
   "privacy.cli.body": "Command-line access is off by default. When enabled, any local tool can check folder permissions, scan and verification results, recent imports, and purchase status. Full Access also allows imports, cancellation and ejection without another prompt. Commands run locally. Other tools may handle data differently.",
-  "privacy.cli.title": "Command-Line Access"
+  "privacy.cli.title": "Command-Line Access",
+  "home.byDate": "Organize imports by date on your Mac",
+  "home.capacity": "Estimate how many photos fit on a card",
+  "guide.checklist": "Check your import before erasing the card",
+  "privacy.website": "This website counts page views with Vercel Web Analytics without cookies. The Mac app does not use this service."
 }
