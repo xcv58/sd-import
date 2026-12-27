@@ -338,5 +338,8 @@
   "home.byDate": "Macで読み込んだ写真を日付別に整理する（英語）",
   "home.capacity": "カードに保存できる写真の枚数を見積もる（英語）",
   "guide.checklist": "カードを消去する前に読み込みを確認する（英語）",
-  "privacy.website": "このサイトはCookieを使わずにVercel Web Analyticsでページの閲覧数を集計します。Macアプリではこのサービスを使いません。"
+  "privacy.website": "このサイトはCookieを使わずにVercel Web Analyticsでページの閲覧数を集計します。Macアプリではこのサービスを使いません。",
+  "guide.backup": "カメラのSDカードはどのくらいの頻度でバックアップする？（英語）",
+  "guide.reuse": "カードを再利用する前の確認事項（英語）",
+  "guide.warningSigns": "SDカードの故障の兆候を見分ける方法（英語）"
 }

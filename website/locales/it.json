@@ -338,5 +338,8 @@
   "home.byDate": "Organizza le importazioni per data sul Mac (in inglese)",
   "home.capacity": "Stima quante foto entrano in una scheda (in inglese)",
   "guide.checklist": "Verifica l’importazione prima di cancellare la scheda (in inglese)",
-  "privacy.website": "Questo sito conta le visualizzazioni con Vercel Web Analytics senza cookie. L’app per Mac non usa questo servizio."
+  "privacy.website": "Questo sito conta le visualizzazioni con Vercel Web Analytics senza cookie. L’app per Mac non usa questo servizio.",
+  "guide.backup": "Ogni quanto devo fare il backup della scheda della fotocamera? (in inglese)",
+  "guide.reuse": "Cosa devo controllare prima di riutilizzare la scheda? (in inglese)",
+  "guide.warningSigns": "Come riconoscere i segnali di guasto di una scheda SD (in inglese)"
 }

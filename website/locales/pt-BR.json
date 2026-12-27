@@ -338,5 +338,8 @@
   "home.byDate": "Organize as importações por data no Mac (em inglês)",
   "home.capacity": "Calcule quantas fotos cabem no cartão (em inglês)",
   "guide.checklist": "Confira a importação antes de apagar o cartão (em inglês)",
-  "privacy.website": "Este site conta visualizações com o Vercel Web Analytics sem cookies. O app para Mac não usa esse serviço."
+  "privacy.website": "Este site conta visualizações com o Vercel Web Analytics sem cookies. O app para Mac não usa esse serviço.",
+  "guide.backup": "Com que frequência devo fazer backup do cartão da câmera? (em inglês)",
+  "guide.reuse": "O que verificar antes de reutilizar o cartão? (em inglês)",
+  "guide.warningSigns": "Como identificar sinais de falha no cartão SD (em inglês)"
 }

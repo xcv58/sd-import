@@ -1577,5 +1577,17 @@
   "privacy.website": {
     "page": "privacy",
     "tokens": {}
+  },
+  "guide.backup": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.reuse": {
+    "page": "user-guide",
+    "tokens": {}
+  },
+  "guide.warningSigns": {
+    "page": "user-guide",
+    "tokens": {}
   }
 }

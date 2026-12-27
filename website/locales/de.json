@@ -338,5 +338,8 @@
   "home.byDate": "Importe auf dem Mac nach Datum ordnen (Englisch)",
   "home.capacity": "Fotos pro Karte berechnen (Englisch)",
   "guide.checklist": "Import vor dem Löschen der Karte prüfen (Englisch)",
-  "privacy.website": "Diese Website zählt Seitenaufrufe mit Vercel Web Analytics ohne Cookies. Die Mac-App nutzt diesen Dienst nicht."
+  "privacy.website": "Diese Website zählt Seitenaufrufe mit Vercel Web Analytics ohne Cookies. Die Mac-App nutzt diesen Dienst nicht.",
+  "guide.backup": "Wie oft sollte ich meine Speicherkarte sichern? (Englisch)",
+  "guide.reuse": "Was sollte ich vor der Wiederverwendung der Karte prüfen? (Englisch)",
+  "guide.warningSigns": "Warnzeichen für einen SD-Kartendefekt erkennen (Englisch)"
 }

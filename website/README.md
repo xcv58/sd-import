@@ -35,8 +35,14 @@ skips language redirects, external referrers with paths, and referrals with a
 query or fragment. With Playwright and Chromium installed, run
 `node --test website/analytics.browser.cjs` to check navigation during a slow
 image load. The test intercepts all requests locally.
-Keep the unlisted beta pages out of analytics. Links to English resources on
-Jenny Media are labeled as English in every other locale.
+Keep the unlisted beta pages out of analytics.
+
+For Jenny Media resources available in all three editions, mark the English
+template link with `data-jenny-guide`. The generator emits `/zh/apps/` for
+Simplified Chinese and `/tw/apps/` for Traditional Chinese. It preserves the
+slug and fragment and sets the matching `hreflang`. The seven other translations
+link to the English edition and identify it in the visible link text.
+Check all three live destinations before publishing a new link.
 
 Generated pages and the sitemap are committed, so hosting needs no build step.
 The checker fails on stale output, missing messages, altered placeholders,

@@ -338,5 +338,8 @@
   "home.byDate": "Classer les imports par date sur Mac (en anglais)",
   "home.capacity": "Estimer le nombre de photos par carte (en anglais)",
   "guide.checklist": "Vérifier l’import avant d’effacer la carte (en anglais)",
-  "privacy.website": "Ce site compte les pages vues avec Vercel Web Analytics sans cookies. L’app Mac n’utilise pas ce service."
+  "privacy.website": "Ce site compte les pages vues avec Vercel Web Analytics sans cookies. L’app Mac n’utilise pas ce service.",
+  "guide.backup": "À quelle fréquence sauvegarder les photos de ma carte mémoire ? (en anglais)",
+  "guide.reuse": "Que vérifier avant de réutiliser la carte ? (en anglais)",
+  "guide.warningSigns": "Reconnaître les signes de défaillance d’une carte SD (en anglais)"
 }
