@@ -30,7 +30,11 @@ node --test website/*.test.cjs
 ```
 
 The generator includes `docs/analytics.js` on public pages only. It records one
-canonical page view on the production domain and skips language redirects.
+canonical page view on the production domain without waiting for images. It
+skips language redirects, external referrers with paths, and referrals with a
+query or fragment. With Playwright and Chromium installed, run
+`node --test website/analytics.browser.cjs` to check navigation during a slow
+image load. The test intercepts all requests locally.
 Keep the unlisted beta pages out of analytics. Links to English resources on
 Jenny Media are labeled as English in every other locale.
 
