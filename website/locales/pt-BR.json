@@ -241,7 +241,7 @@
   "m252": "Política de privacidade do SD Card Import.",
   "m253": "Como o SD Card Import armazena dados localmente e lida com diagnósticos, atualizações e compras.",
   "m254": "Política de privacidade",
-  "m255": "Última atualização: 2026-12-20. Esta política se aplica ao SD Card Import, um app para macOS que copia fotos e vídeos de cartões SD ou pastas de origem selecionadas.",
+  "m255": "Última atualização: 2026-12-27. Esta política se aplica ao SD Card Import, um app para macOS que copia fotos e vídeos de cartões SD ou pastas de origem selecionadas.",
   "m256": "Dados armazenados localmente",
   "m257": "O SD Card Import armazena ajustes, permissões de pastas, histórico de importações e registros de detecção de duplicatas localmente no Mac. Ele usa um contêiner App Group compartilhado com o auxiliar de detecção de cartões e também pode salvar preferências por meio do UserDefaults do macOS.",
   "m258": "Comprovantes portáteis de importação opcionais",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "Leia a saída JSON.",
   "guide.cli.output.body": "O Terminal mostra o JSON com recuo. Pipes e arquivos recebem uma única linha. Adicione {0}--pretty{/0} ou {1}--compact{/1} ao final para escolher o formato. Para filtrar os resultados, envie a saída para {2}jq{/2} por um pipe.",
   "privacy.cli.body": "O acesso pela linha de comando vem desativado. Quando ativado, qualquer ferramenta local pode consultar as permissões das pastas, os resultados de análises e verificações, as importações recentes e o status das compras. “Acesso total” também permite importar, cancelar e ejetar sem pedir outra confirmação. Os comandos são executados localmente. Outras ferramentas podem tratar os dados de forma diferente.",
-  "privacy.cli.title": "Acesso pela linha de comando"
+  "privacy.cli.title": "Acesso pela linha de comando",
+  "home.byDate": "Organize as importações por data no Mac (em inglês)",
+  "home.capacity": "Calcule quantas fotos cabem no cartão (em inglês)",
+  "guide.checklist": "Confira a importação antes de apagar o cartão (em inglês)",
+  "privacy.website": "Este site conta visualizações com o Vercel Web Analytics sem cookies. O app para Mac não usa esse serviço."
 }

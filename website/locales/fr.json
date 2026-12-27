@@ -241,7 +241,7 @@
   "m252": "Politique de confidentialité de SD Card Import.",
   "m253": "Comment SD Card Import stocke les données localement et gère les diagnostics, les mises à jour et les achats.",
   "m254": "Politique de confidentialité",
-  "m255": "Dernière mise à jour : 2026-12-20. Cette politique concerne SD Card Import, une app macOS qui copie les photos et vidéos de cartes SD ou de dossiers sources sélectionnés.",
+  "m255": "Dernière mise à jour : 2026-12-27. Cette politique concerne SD Card Import, une app macOS qui copie les photos et vidéos de cartes SD ou de dossiers sources sélectionnés.",
   "m256": "Données stockées localement",
   "m257": "SD Card Import conserve les réglages, les autorisations de dossiers, l’historique des imports et les données de détection des doublons localement sur votre Mac. L’app utilise un conteneur App Group partagé avec son auxiliaire de détection des cartes et peut aussi enregistrer des préférences via macOS UserDefaults.",
   "m258": "Reçus d’import portables facultatifs",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "Lire les résultats JSON.",
   "guide.cli.output.body": "Terminal affiche le JSON avec une indentation. Les fichiers et les tubes reçoivent une seule ligne. Ajoutez {0}--pretty{/0} ou {1}--compact{/1} pour choisir le format. Pour filtrer les résultats, transmettez-les à {2}jq{/2} via un tube.",
   "privacy.cli.body": "L’accès en ligne de commande est désactivé par défaut. Une fois activé, tout outil local peut consulter les autorisations des dossiers, les résultats des analyses et des vérifications, les importations récentes et l’état des achats. « Accès complet » permet aussi d’importer, d’annuler et d’éjecter sans nouvelle confirmation. Les commandes sont exécutées localement. D’autres outils peuvent traiter les données différemment.",
-  "privacy.cli.title": "Accès en ligne de commande"
+  "privacy.cli.title": "Accès en ligne de commande",
+  "home.byDate": "Classer les imports par date sur Mac (en anglais)",
+  "home.capacity": "Estimer le nombre de photos par carte (en anglais)",
+  "guide.checklist": "Vérifier l’import avant d’effacer la carte (en anglais)",
+  "privacy.website": "Ce site compte les pages vues avec Vercel Web Analytics sans cookies. L’app Mac n’utilise pas ce service."
 }

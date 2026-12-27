@@ -241,7 +241,7 @@
   "m252": "Política de privacidad de SD Card Import.",
   "m253": "Cómo SD Card Import guarda datos localmente y gestiona los diagnósticos, las actualizaciones y las compras.",
   "m254": "Política de privacidad",
-  "m255": "Última actualización: 2026-12-20. Esta política se aplica a SD Card Import, una app de macOS para copiar fotos y vídeos desde tarjetas SD o carpetas de origen seleccionadas.",
+  "m255": "Última actualización: 2026-12-27. Esta política se aplica a SD Card Import, una app de macOS para copiar fotos y vídeos desde tarjetas SD o carpetas de origen seleccionadas.",
   "m256": "Datos guardados localmente",
   "m257": "SD Card Import guarda los ajustes, los permisos de carpetas, el historial de importaciones y los registros de detección de duplicados localmente en tu Mac. Usa un contenedor App Group compartido con su auxiliar de detección de tarjetas y también puede guardar preferencias mediante UserDefaults de macOS.",
   "m258": "Recibos portátiles de importación opcionales",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "Lee la salida JSON.",
   "guide.cli.output.body": "Terminal muestra JSON con sangría. Las tuberías y los archivos reciben una sola línea. Añade {0}--pretty{/0} o {1}--compact{/1} para elegir el formato. Para filtrar los resultados, envía la salida a {2}jq{/2} mediante una tubería.",
   "privacy.cli.body": "El acceso por línea de comandos está desactivado por omisión. Si lo activas, cualquier herramienta local puede consultar los permisos de las carpetas, los resultados de análisis y verificaciones, las importaciones recientes y el estado de las compras. «Acceso total» también permite importar, cancelar y expulsar sin pedir otra confirmación. Los comandos se ejecutan localmente. Otras herramientas pueden tratar los datos de forma distinta.",
-  "privacy.cli.title": "Acceso por línea de comandos"
+  "privacy.cli.title": "Acceso por línea de comandos",
+  "home.byDate": "Ordenar las importaciones por fecha en el Mac (en inglés)",
+  "home.capacity": "Calcular cuántas fotos caben en una tarjeta (en inglés)",
+  "guide.checklist": "Comprobar la importación antes de borrar la tarjeta (en inglés)",
+  "privacy.website": "Este sitio cuenta las visitas con Vercel Web Analytics sin cookies. La app para Mac no usa este servicio."
 }

@@ -26,8 +26,17 @@ beta group.
 ```sh
 python3 script/build_website.py
 python3 script/check_website.py
-node --test website/settings.test.cjs
+node --test website/*.test.cjs
 ```
+
+The generator includes `docs/analytics.js` on public pages only. It records one
+canonical page view on the production domain without waiting for images. It
+skips language redirects, external referrers with paths, and referrals with a
+query or fragment. With Playwright and Chromium installed, run
+`node --test website/analytics.browser.cjs` to check navigation during a slow
+image load. The test intercepts all requests locally.
+Keep the unlisted beta pages out of analytics. Links to English resources on
+Jenny Media are labeled as English in every other locale.
 
 Generated pages and the sitemap are committed, so hosting needs no build step.
 The checker fails on stale output, missing messages, altered placeholders,

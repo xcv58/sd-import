@@ -1,6 +1,6 @@
 # SD Card Import Privacy Policy
 
-Last updated: 2026-12-20
+Last updated: 2026-12-27
 
 This policy covers SD Card Import, a macOS app for copying photos and videos
 from SD cards or selected source folders.
@@ -44,6 +44,9 @@ from the verified transaction date. We do not receive payment card details.
 Website links and feedback open your browser or email app. SD Card Import does
 not automatically send analytics, telemetry, import history, media, folder
 listings, or crash reports to the maintainer.
+
+The public website counts page views with Vercel Web Analytics without cookies.
+The Mac app does not use this service.
 
 ## Diagnostics and Crash Reports
 

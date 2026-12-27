@@ -2,8 +2,8 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const policy = require('../docs/assets/site-settings-20260912.js');
-const source = fs.readFileSync(require.resolve('../docs/assets/site-settings-20260912.js'), 'utf8');
+const policy = require('../docs/assets/site-settings-20261227.js');
+const source = fs.readFileSync(require.resolve('../docs/assets/site-settings-20261227.js'), 'utf8');
 
 test('regional languages and Chinese scripts select the supported catalog', () => {
   const cases = {'zh-TW':'zh-Hant','zh-HK':'zh-Hant','zh-MO':'zh-Hant','zh_CN':'zh-Hans','zh-SG':'zh-Hans','zh-Hans-TW':'zh-Hans','zh-Hant-CN':'zh-Hant','ja-JP':'ja','ko-KR':'ko','DE-at':'de','fr-CA':'fr','es-MX':'es','pt-PT':'pt-BR','pt-BR':'pt-BR','it-CH':'it','en-AU':'en','ru-RU':null,'':null};
@@ -33,6 +33,8 @@ function browser({stored={}, denied=false, language='en', preferred=['en'], url=
   const redirects = [];
   const window = {document,navigator:{languages:preferred},location:{href:url,replace:value=>redirects.push(value)},localStorage:{getItem:key=>{if(denied)throw Error('Denied');return stored[key]??null;},setItem:(key,value)=>{if(denied)throw Error('Denied');stored[key]=value;}},matchMedia:()=>media,addEventListener:(key,fn)=>events[key]=fn,dispatchEvent(){}};
   vm.runInNewContext(source,{window,URL,CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail;}}});
+  // The outgoing document can be missing its controls when a redirect wins.
+  if (redirects.length) document.querySelector = () => null;
   domEvents.DOMContentLoaded();
   return {window,button,stored,redirects,toggle:()=>buttonEvents.click(),system:(value)=>{media.matches=value;mediaEvents.change();},storage:(value)=>events.storage({key:'theme',newValue:value})};
 }
@@ -56,6 +58,7 @@ test('storage denial keeps the toggle functional and does not reset an explicit 
 test('browser preference redirect retains a safe API while the old page unloads', () => {
   const b=browser({url:'https://example.com/#workflow',preferred:['zh-TW']});
   assert.deepEqual(b.redirects,['https://example.com/zh-Hant/#workflow']);
+  assert.equal(b.window.SDWebsite.redirecting, true);
   assert.equal(typeof b.window.SDWebsite.message,'function');
   assert.equal(b.stored.language,'zh-Hant');
   assert.equal(browser({preferred:['ja'],denied:true}).redirects.length,0);

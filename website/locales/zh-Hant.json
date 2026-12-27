@@ -241,7 +241,7 @@
   "m252": "SD Card Import 隱私權政策。",
   "m253": "了解 SD Card Import 如何在本機儲存資料，以及如何處理診斷、更新與購買。",
   "m254": "隱私權政策",
-  "m255": "最後更新：2026-12-20。本政策適用於 SD Card Import，這是一款從 SD 卡或所選來源資料夾複製照片與影片的 macOS App。",
+  "m255": "最後更新：2026-12-27。本政策適用於 SD Card Import，這是一款從 SD 卡或所選來源資料夾複製照片與影片的 macOS App。",
   "m256": "本地保存的資料",
   "m257": "SD Card Import 將設定、資料夾權限、匯入歷史與重複偵測記錄儲存在你的 Mac 本機。它使用與記憶卡偵測輔助程式共用的 App Group 容器，也可能透過 macOS UserDefaults 儲存偏好設定。",
   "m258": "讓另一台 Mac 辨識已匯入的檔案",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "查看 JSON 輸出",
   "guide.cli.output.body": "「終端機」會顯示有縮排的 JSON，輸出至管線或檔案時則為單行。在指令末尾加上 {0}--pretty{/0} 或 {1}--compact{/1} 可指定格式。如需篩選，可透過管線將輸出傳給 {2}jq{/2}。",
   "privacy.cli.body": "命令列取用權限預設為關閉。開啟後，任何本機工具都能查看檔案夾權限、掃描與驗證結果、最近的匯入記錄及購買狀態。「完整取用」還允許工具匯入、取消操作及退出裝置，無須再次確認。指令在本機執行，其他工具處理資料的方式可能不同。",
-  "privacy.cli.title": "命令列取用權限"
+  "privacy.cli.title": "命令列取用權限",
+  "home.byDate": "在 Mac 上依日期整理匯入的照片（英文）",
+  "home.capacity": "估算記憶卡能存幾張照片（英文）",
+  "guide.checklist": "清除記憶卡前檢查匯入結果（英文）",
+  "privacy.website": "本網站使用 Vercel Web Analytics 統計頁面瀏覽量，不使用 Cookie。Mac App 不使用這項服務。"
 }

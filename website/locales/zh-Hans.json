@@ -241,7 +241,7 @@
   "m252": "SD Card Import 隐私政策。",
   "m253": "了解 SD Card Import 如何在本地保存数据，以及如何处理诊断、更新和购买。",
   "m254": "隐私政策",
-  "m255": "最后更新：2026-12-20。本政策适用于 SD Card Import，这是一款从 SD 卡或所选源文件夹复制照片和视频的 macOS 应用。",
+  "m255": "最后更新：2026-12-27。本政策适用于 SD Card Import，这是一款从 SD 卡或所选源文件夹复制照片和视频的 macOS 应用。",
   "m256": "本地保存的数据",
   "m257": "SD Card Import 将设置、文件夹权限、导入历史和重复检测记录保存在你的 Mac 本地。它使用与存储卡检测辅助程序共享的 App Group 容器，也可能通过 macOS UserDefaults 保存偏好设置。",
   "m258": "让另一台 Mac 识别已导入的文件",
@@ -334,5 +334,9 @@
   "guide.cli.output.title": "查看 JSON 输出",
   "guide.cli.output.body": "终端会显示带缩进的 JSON，输出到管道或文件时则为单行。在命令末尾添加 {0}--pretty{/0} 或 {1}--compact{/1} 可指定格式。需要筛选时，可通过管道将输出传给 {2}jq{/2}。",
   "privacy.cli.body": "命令行访问默认关闭。开启后，任何本地工具都可以查看文件夹权限、扫描与验证结果、最近的导入记录和购买状态。开启“完全访问”后，还可以导入、取消操作和推出设备，无需再次确认。命令在本机执行，其他工具可能会以不同的方式处理数据。",
-  "privacy.cli.title": "命令行访问"
+  "privacy.cli.title": "命令行访问",
+  "home.byDate": "在 Mac 上按日期整理导入的照片（英文）",
+  "home.capacity": "估算存储卡能存多少张照片（英文）",
+  "guide.checklist": "擦除存储卡前检查导入结果（英文）",
+  "privacy.website": "本网站使用 Vercel Web Analytics 统计页面浏览量，不使用 Cookie。Mac 应用不使用这项服务。"
 }
