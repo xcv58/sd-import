@@ -74,14 +74,14 @@
         <section class="section section-divider two-column">
             <div class="section-header">
                 <h2 data-i18n="m193">从存储卡导入。</h2>
-                <p data-i18n="m194">存储卡挂载时 SD Card Import 可自动出现，也可以打开应用并选择 <code>从存储卡导入…</code>。</p>
-                <p><a href="https://jenny.media/en/apps/tools/check-an-sd-card-import/" hreflang="en" data-i18n="guide.checklist">擦除存储卡前检查导入结果（英文）</a></p>
+                <p data-i18n="m194">插入存储卡后，SD Card Import 可以自动显示导入窗口。你也可以打开应用，选择<code>从存储卡导入…</code>。</p>
+                <p><a href="https://jenny.media/zh/apps/tools/check-an-sd-card-import/" hreflang="zh-Hans" data-i18n="guide.checklist">清空存储卡前，先检查导入结果</a></p>
             </div>
             <ol class="workflow-steps">
                 <li><span class="step-number">1</span><div><h3 data-i18n="m195">连接存储卡。</h3><p data-i18n="m196">插入 SD 卡或连接相机读卡器。</p></div></li>
-                <li><span class="step-number">2</span><div><h3 data-i18n="m197">检查扫描结果。</h3><p data-i18n="m198">检查新增、已导入、不支持或存在冲突的文件。</p></div></li>
-                <li><span class="step-number">3</span><div><h3 data-i18n="m199">开始拷贝。</h3><p data-i18n="m200">确认目标位置，保持源设备连接直到导入完成。</p></div></li>
-                <li><span class="step-number">4</span><div><h3 data-i18n="m201">安全推出。</h3><p data-i18n="m202">请在复制回执中选择推出，并等待确认。启用自动推出后，只有实际复制了文件且导入无误时才会推出。</p></div></li>
+                <li><span class="step-number">2</span><div><h3 data-i18n="m197">检查扫描结果。</h3><p data-i18n="m198">查看哪些是新文件，哪些已导入、格式不受支持或存在冲突。</p></div></li>
+                <li><span class="step-number">3</span><div><h3 data-i18n="m199">开始复制。</h3><p data-i18n="m200">确认文件的保存位置。导入完成前，请保持设备连接。</p></div></li>
+                <li><span class="step-number">4</span><div><h3 data-i18n="m201">安全弹出存储卡。</h3><p data-i18n="m202">在导入结果页面选择弹出，等系统确认后再取出存储卡。即使开启了自动弹出，也只有在成功复制了文件且导入没有出错时，才会自动弹出。</p></div></li>
             </ol>
             <p data-i18n="guide.scan_both">使用<code>扫描两者</code>可一起扫描相机的内置存储和存储卡。查看同一个导入计划，浏览任一卷中的文件或跳过任一卷，然后单击一次按顺序导入所选卷。</p>
             <p data-i18n="guide.rescan">复制中断时，已复制的文件会保留在目标位置。必要时重新连接来源，在历史记录中选择<code>重新扫描来源</code>，然后检查新方案。</p>
@@ -91,12 +91,16 @@
             <div class="policy-box">
                 <h2 data-i18n="m203">安全说明</h2>
                 <ul>
-                    <li data-i18n="m204">SD Card Import 拷贝文件，不会抹掉存储卡。</li>
-                    <li data-i18n="m205">若启用在来源保存导入记录，SD Card Import 只会在来源隐藏的 <code>.sd-import</code> 文件夹中写入记录。锁定或只读的来源仍可导入，并会提示无法保存这些记录。</li>
-                    <li data-i18n="m206">已导入的文件会在之后跳过。<code>仍然导入</code>只适用于从卡上记录识别出的文件。如果源文件在扫描后更改，SD Card Import 会要求重新扫描，不会沿用过期记录。</li>
-                    <li data-i18n="m207">普通文件名冲突会添加后缀，以保留两个文件。如果 Insta360 录制的文件名有冲突，请选择其他目标文件夹以保留原始文件名。</li>
-                    <li data-i18n="m208">将应用保留在 <code>Applications</code> 中，以使用后台存储卡提示。</li>
+                    <li data-i18n="m204">SD Card Import 只复制文件，不会清空存储卡。</li>
+                    <li data-i18n="m205">导入记录保存在 Mac 上。开启便携导入记录后，应用还会在可写的存储卡或源文件夹里创建隐藏文件夹 <code>.sd-import</code>，用来保存另一份记录。如果来源已锁定或处于只读状态，仍可导入文件。应用会提示你无法将记录写入来源，Mac 上的记录不受影响。</li>
+                    <li data-i18n="m206">下次导入时，应用会跳过已导入的文件。只有根据卡上的记录识别出的文件，才能选择<code>仍然导入</code>。如果扫描后源文件有变化，应用会提示你重新扫描。</li>
+                    <li data-i18n="m207">遇到同名文件时，应用通常会在文件名末尾加上后缀，两个文件都会保留。如果是 Insta360 拍摄的视频，请改选其他文件夹，以保留原始文件名。</li>
+                    <li data-i18n="m208">如果希望插卡时收到后台提示，请把应用留在 <code>Applications</code> 文件夹里。</li>
                 </ul>
+                <div class="support-actions">
+                    <a href="https://jenny.media/zh/apps/guides/how-often-to-back-up-a-camera-sd-card/" hreflang="zh-Hans" data-i18n="guide.backup">相机存储卡里的照片多久备份一次？</a>
+                    <a href="https://jenny.media/zh/apps/tools/check-an-sd-card-import/#reuse-card" hreflang="zh-Hans" data-i18n="guide.reuse">再次使用存储卡前，要检查什么？</a>
+                </div>
             </div>
             <div class="policy-box">
                 <h2 data-i18n="m209">键盘快捷键</h2>
@@ -114,7 +118,7 @@
             <div class="section-header">
                 <h2 data-i18n="guide.cli.title">使用命令行</h2>
                 <p data-i18n="guide.cli.intro">SD Card Import 1.4 或更高版本会使用你在 App 中选择的文件夹。命令行访问默认关闭。</p>
-                <p data-i18n="guide.cli.full">开启“完全访问”后，任何本地工具都可以开始导入、取消命令行操作和推出设备，无需再次确认。</p>
+                <p data-i18n="guide.cli.full">开启“完全访问”后，任何本地工具都可以开始导入、取消命令行操作和弹出设备，无需再次确认。</p>
             </div>
             <ol class="workflow-steps">
                 <li><span class="step-number">1</span><div><h3 data-i18n="guide.cli.help.title">试用帮助命令</h3><p data-i18n="guide.cli.help.body">打开“设置 → 高级 → 命令行访问”。点按“<code>复制 CLI 命令</code>”，将命令粘贴到终端并运行。即使未开启访问，也能查看可用命令。</p></div></li>
@@ -125,8 +129,9 @@
 
         <section class="section section-divider">
             <div class="section-header">
-                <h2 data-i18n="m215">如果导入没有自动开始。</h2>
+                <h2 data-i18n="m215">插卡后没有自动显示导入窗口怎么办？</h2>
                 <p data-i18n="m216">确保在“设置 &gt; 通用”中启用<code>存储卡挂载时显示提示</code>，手动打开 SD Card Import，然后选择<code>从存储卡导入…</code>。如果问题持续，请导出诊断并联系支持。</p>
+                <p><a href="https://jenny.media/zh/apps/guides/how-long-do-camera-sd-cards-last/#warning-signs" hreflang="zh-Hans" data-i18n="guide.warningSigns">存储卡快坏了，有哪些征兆？</a></p>
             </div>
             <div class="cta-group" data-i18n="m217"><a class="cta-button cta-primary" href="support.html">获取支持</a> <a class="cta-button cta-secondary" href="https://apps.apple.com/app/sd-card-import/id6807178069?mt=12">更新</a></div>
         </section>

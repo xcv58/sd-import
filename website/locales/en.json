@@ -338,5 +338,8 @@
   "home.byDate": "Organize imports by date on your Mac",
   "home.capacity": "Estimate how many photos fit on a card",
   "guide.checklist": "Check your import before erasing the card",
-  "privacy.website": "This website counts page views with Vercel Web Analytics without cookies. The Mac app does not use this service."
+  "privacy.website": "This website counts page views with Vercel Web Analytics without cookies. The Mac app does not use this service.",
+  "guide.backup": "How often should I back up my camera card?",
+  "guide.reuse": "What should I check before reusing the card?",
+  "guide.warningSigns": "How to spot warning signs of SD card failure"
 }

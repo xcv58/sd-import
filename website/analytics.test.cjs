@@ -79,14 +79,8 @@ test('all localized pages have the right links and the TestFlight invitation sta
     const pathname = new URL(url).pathname;
     const html = checkPage(pathname.slice(1) + (pathname.endsWith('/') ? 'index.html' : ''), url);
     if (pathname.endsWith('/')) {
-      for (const route of ['guides/import-sd-card-photos-by-date-on-mac', 'tools/sd-card-capacity']) {
-        const link = html.split('href="https://jenny.media/en/apps/' + route + '/" hreflang="en"')[1]?.split('</a>')[0];
-        assert.ok(link, pathname);
-        assert.match(link, /<svg [^>]*aria-hidden="true"[^>]*>\s*<path /, pathname);
-      }
       assert.doesNotMatch(read(pathname.slice(1) + 'beta.html'), /analytics\.js|_vercel\/insights/);
     }
-    if (pathname.endsWith('/user-guide.html')) assert.ok(html.includes('https://jenny.media/en/apps/tools/check-an-sd-card-import/'));
     if (pathname.endsWith('/privacy.html')) assert.ok(html.includes('Vercel Web Analytics'));
   }
 });

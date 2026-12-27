@@ -17,6 +17,8 @@ LANGUAGES = {
     "ko": "한국어", "de": "Deutsch", "fr": "Français", "es": "Español",
     "pt-BR": "Português (Brasil)", "it": "Italiano",
 }
+# Only opt in links whose three editions have matching slugs and fragments.
+GUIDE_LOCALES = {"zh-Hans": ("zh", "zh-Hans"), "zh-Hant": ("tw", "zh-Hant")}
 PAGES = ["index", "install", "user-guide", "support", "privacy", "eula", "updates"]
 UNLISTED_PAGES = ["beta"]
 ALL_PAGES = PAGES + UNLISTED_PAGES
@@ -135,6 +137,13 @@ def render(page, language, catalog, english, units):
                 node.attrs[target] = catalog[attr_key]
         if node.tag == "html":
             node.attrs.update(lang=language, **{"data-page": page})
+        if "data-jenny-guide" in node.attrs:
+            del node.attrs["data-jenny-guide"]
+            prefix = "https://jenny.media/en/apps/"
+            assert node.tag == "a" and node.attrs["href"].startswith(prefix)
+            directory, locale = GUIDE_LOCALES.get(language, ("en", "en"))
+            node.attrs["href"] = f"https://jenny.media/{directory}/apps/" + node.attrs["href"].removeprefix(prefix)
+            node.attrs["hreflang"] = locale
         if "data-language-menu" in node.attrs:
             # Native links keep language navigation usable without JavaScript.
             prefix = "../" if language != "en" else ""
