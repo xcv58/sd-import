@@ -91,14 +91,16 @@
             <div class="policy-box">
                 <h2 data-i18n="m203">安全说明</h2>
                 <ul>
-                    <li data-i18n="m204">SD Card Import 拷贝文件，不会抹掉存储卡。</li>
-                    <li data-i18n="m205">若启用在来源保存导入记录，SD Card Import 只会在来源隐藏的 <code>.sd-import</code> 文件夹中写入记录。锁定或只读的来源仍可导入，并会提示无法保存这些记录。</li>
-                    <li data-i18n="m206">已导入的文件会在之后跳过。<code>仍然导入</code>只适用于从卡上记录识别出的文件。如果源文件在扫描后更改，SD Card Import 会要求重新扫描，不会沿用过期记录。</li>
-                    <li data-i18n="m207">普通文件名冲突会添加后缀，以保留两个文件。如果 Insta360 录制的文件名有冲突，请选择其他目标文件夹以保留原始文件名。</li>
-                    <li data-i18n="m208">将应用保留在 <code>Applications</code> 中，以使用后台存储卡提示。</li>
+                    <li data-i18n="m204">SD Card Import 只复制文件，不会清空存储卡。</li>
+                    <li data-i18n="m205">如果选择把导入记录保存在存储卡上，SD Card Import 只会将记录写入卡上的隐藏文件夹 <code>.sd-import</code>。如果存储卡已锁定或处于只读状态，仍可导入文件，但应用会提示你无法保存导入记录。</li>
+                    <li data-i18n="m206">下次导入时，应用会跳过已导入的文件。只有根据卡上的记录识别出的文件，才能选择<code>仍然导入</code>。如果扫描后源文件有变化，应用会提示你重新扫描。</li>
+                    <li data-i18n="m207">遇到同名文件时，应用通常会在文件名末尾加上后缀，两个文件都会保留。如果是 Insta360 拍摄的视频，请改选其他文件夹，以保留原始文件名。</li>
+                    <li data-i18n="m208">如果希望插卡时收到后台提示，请把应用留在 <code>Applications</code> 文件夹里。</li>
                 </ul>
-                <p><a href="https://jenny.media/zh/apps/guides/how-often-to-back-up-a-camera-sd-card/" hreflang="zh-Hans" data-i18n="guide.backup">相机存储卡里的照片多久备份一次？</a></p>
-                <p><a href="https://jenny.media/zh/apps/tools/check-an-sd-card-import/#reuse-card" hreflang="zh-Hans" data-i18n="guide.reuse">再次使用存储卡前，要检查什么？</a></p>
+                <div class="support-actions">
+                    <a href="https://jenny.media/zh/apps/guides/how-often-to-back-up-a-camera-sd-card/" hreflang="zh-Hans" data-i18n="guide.backup">相机存储卡里的照片多久备份一次？</a>
+                    <a href="https://jenny.media/zh/apps/tools/check-an-sd-card-import/#reuse-card" hreflang="zh-Hans" data-i18n="guide.reuse">再次使用存储卡前，要检查什么？</a>
+                </div>
             </div>
             <div class="policy-box">
                 <h2 data-i18n="m209">键盘快捷键</h2>
@@ -127,7 +129,7 @@
 
         <section class="section section-divider">
             <div class="section-header">
-                <h2 data-i18n="m215">如果导入没有自动开始。</h2>
+                <h2 data-i18n="m215">插卡后没有自动显示导入窗口怎么办？</h2>
                 <p data-i18n="m216">确保在“设置 &gt; 通用”中启用<code>存储卡挂载时显示提示</code>，手动打开 SD Card Import，然后选择<code>从存储卡导入…</code>。如果问题持续，请导出诊断并联系支持。</p>
                 <p><a href="https://jenny.media/zh/apps/guides/how-long-do-camera-sd-cards-last/#warning-signs" hreflang="zh-Hans" data-i18n="guide.warningSigns">存储卡快坏了，有哪些征兆？</a></p>
             </div>
