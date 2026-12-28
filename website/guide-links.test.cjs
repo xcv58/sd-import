@@ -8,6 +8,10 @@ const pages = {
     'guides/import-sd-card-photos-by-date-on-mac/',
     'tools/sd-card-capacity/',
   ],
+  'support.html': [
+    'tools/check-an-sd-card-import/',
+    'guides/how-long-do-camera-sd-cards-last/#warning-signs',
+  ],
   'user-guide.html': [
     'tools/check-an-sd-card-import/',
     'guides/how-often-to-back-up-a-camera-sd-card/',
@@ -35,7 +39,7 @@ for (const [locale, portable, readOnly] of [
 }
 
 for (const locale of ['en', 'zh-Hans', 'zh-Hant', ...Object.keys(fallbackLabels)]) {
-  test(locale + ' home and manual link to the correct guide editions and sections', () => {
+  test(locale + ' home, support and manual link to the correct guide editions and sections', () => {
     const dir = locale === 'en' ? '' : locale;
     const target = { 'zh-Hans': 'zh', 'zh-Hant': 'tw' }[locale] || 'en';
     const language = target === 'en' ? 'en' : locale;
@@ -53,11 +57,11 @@ for (const locale of ['en', 'zh-Hans', 'zh-Hant', ...Object.keys(fallbackLabels)
         if (page === 'index.html') assert.match(content, /<svg [^>]*aria-hidden="true"[^>]*>\s*<path /, route);
       }
       if (locale === 'zh-Hans') {
-        assert.match(html, /安全弹出存储卡/);
+        if (page !== 'support.html') assert.match(html, /安全弹出存储卡/);
         assert.doesNotMatch(html, /推出|記憶卡/);
       }
       if (locale === 'zh-Hant') {
-        assert.match(html, /安全退出記憶卡/);
+        if (page !== 'support.html') assert.match(html, /安全退出記憶卡/);
         assert.doesNotMatch(html, /推出|讀卡器|存储卡/);
       }
     }
